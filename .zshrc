@@ -128,6 +128,9 @@ if [[ "$TERM" != "dumb" ]] && command -v starship &> /dev/null; then
     add-zle-hook-widget zle-line-finish _starship_transient_prompt
 fi
 
+# Wezterm shell integration (marks prompt/input/output zones)
+[[ "$TERM_PROGRAM" == "WezTerm" && -r /etc/profile.d/wezterm.sh ]] && source /etc/profile.d/wezterm.sh
+
 command -v zoxide &> /dev/null && eval "$(zoxide init zsh)"
 command -v fzf &> /dev/null && eval "$(fzf --zsh)"
 command -v uv &> /dev/null && eval "$(uv generate-shell-completion zsh)"
