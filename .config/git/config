@@ -119,3 +119,5 @@ d = diff
 ds = diff --staged
 dst = diff --stat
 
+[credential]
+helper = libsecret
