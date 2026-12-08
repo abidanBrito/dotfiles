@@ -9,7 +9,7 @@
 #+begin_src emacs-lisp :tangle ./early-init.el
   ;;; early-init.el --- Abi's GNU Emacs configuration -*- lexical-binding: t -*-
 
-  ;; Copyright (C) 2025 Abidán Brito
+  ;; Copyright (C) 2025-2026 Abidán Brito
 
   ;; Author: Abidán Brito <abidan.brito@gmail.com>
   ;; Maintainer: Abidán Brito <abidan.brito@gmail.com>
@@ -47,7 +47,7 @@
 #+begin_src emacs-lisp
   ;;; config.el --- Abi's GNU Emacs configuration -*- lexical-binding: t no-byte-compile: t -*-
 
-  ;; Copyright (C) 2025 Abidán Brito
+  ;; Copyright (C) 2025-2026 Abidán Brito
 
   ;; Author: Abidán Brito <abidan.brito@gmail.com>
   ;; Maintainer: Abidán Brito <abidan.brito@gmail.com>
@@ -99,6 +99,24 @@ Defined once here so the rest of the config refers to these instead of hard-codi
 
   (defvar abi/notes-dir (expand-file-name "~/notes/")
     "Root of my Org notes and agenda files.")
+
+  (defvar abi/uni-dir (expand-file-name "uni/" abi/notes-dir)
+    "Root of the university notes and agenda files.")
+
+  (defvar abi/uni-program-file (expand-file-name "program.org" abi/uni-dir)
+    "Program-wide university Org file (general info + dates).")
+
+  (defvar abi/uni-classes-file (expand-file-name "classes.org" abi/uni-dir)
+    "Generated Org mirror of the class timetable (from the ICS feed).")
+
+  (defvar abi/uni-master-dir (expand-file-name "master/" abi/uni-dir)
+    "Per-subject master files: general info plus tasks, deadlines and exams.")
+
+  (defvar abi/uni-notes-dir (expand-file-name "notes/" abi/uni-dir)
+    "Per-subject free-form notes (deliberately kept out of the agenda).")
+
+  (defvar abi/uni-ics-url-file (expand-file-name ".ics-url" abi/uni-dir)
+    "File holding the private ICS feed URL.  Keep out of version control.")
 #+end_src
 
 * Package Management
@@ -217,9 +235,6 @@ Quickly tangle & byte-compile any opened org buffer.
         (let* ((org-confirm-babel-evaluate nil)
                (config-p (equal (file-truename (buffer-file-name))
                                 (file-truename (expand-file-name "config.org" user-emacs-directory))))
-
-  	     ;; For config.org, resolve all `:tangle' targets against the live directory
-               (default-directory (if config-p user-emacs-directory default-directory))
                (org-file (buffer-file-name))
                (el-file (if config-p
                             (expand-file-name "config.el" user-emacs-directory)
@@ -227,8 +242,11 @@ Quickly tangle & byte-compile any opened org buffer.
                                             (file-name-directory org-file))))
                (elc-file (concat el-file "c")))
 
-  	;; Tangle the current buffer so `default-directory' governs targets
-          (if (org-babel-tangle nil el-file)
+          ;; Always tangle into `user-emacs-directory', even from the dotfiles' copy
+          (if (let ((buffer-file-name (if config-p
+                                          (expand-file-name "config.org" user-emacs-directory)
+                                        buffer-file-name)))
+                (org-babel-tangle nil el-file))
               (progn
                 (message "Tangled %s → %s"
                          (file-name-nondirectory org-file)
@@ -258,9 +276,12 @@ Tangle & byte compile this literate config on save.
 #+end_src
 
 #+begin_src emacs-lisp
-  (bind-key "C-c c" (lambda ()
-                      (interactive)
-  		    (find-file (expand-file-name "config.org" user-emacs-directory))))
+  (defun abi/open-config ()
+    "Open my Emacs configuration."
+    (interactive)
+    (find-file (expand-file-name "config.org" user-emacs-directory)))
+
+  (bind-key "C-c f c" #'abi/open-config)
 #+end_src
 
 * Performance
@@ -361,7 +382,7 @@ Perform garbage collection during idle time.
 #+begin_src emacs-lisp
   (when (and (fboundp 'native-comp-available-p) (native-comp-available-p))
     (setq native-comp-jit-compilation t
-          native-comp-speed 3
+          native-comp-speed 2
           package-native-compile t)
     (add-to-list 'native-comp-eln-load-path
                  (expand-file-name "var/eln-cache/" user-emacs-directory)))
@@ -409,12 +430,11 @@ PERF(abi): multithreaded rust wrapper executable around lsp. It converts JSON me
 
 * Sane Defaults
 ** Splash/scratch & startup messages
-PERF: this keeps the session from activating a heavy major mode and writing to =*Messages*=, which triggers premature frame redraws.
+PERF: this keeps the session from writing to =*Messages*=, which triggers premature frame redraws.
 https://github.com/doomemacs/doomemacs/blob/master/lisp/doom.el
 #+begin_src emacs-lisp
   (setq inhibit-startup-screen t
         initial-scratch-message nil
-        initial-major-mode 'fundamental-mode
         inhibit-startup-echo-area-message user-login-name)
 
   ;; Suppress startup screen completely
@@ -452,7 +472,7 @@ Minimal, less verbose debug output.
 
 ** Disable all GUI crutches
 No menu bar, tool bar or scroll bars.
-#+begin_src emacs-lisp
+#+begin_src emacs-lisp :tangle ./early-init.el
   ;; While all these modules are immediately available at startup we want to set these by
   ;; pushing to `default-frame-alist' (in `early-init.el') instead of disabling the modes
   ;; directly. By doing so, we ensure no extra redraw gets triggered/queued at startup.
@@ -520,8 +540,53 @@ This shouldn't be needed anymore, but we'll keep them around, just in case we ru
 #+begin_src emacs-lisp
     (use-package files
       :ensure nil
+      :preface
+      (defun abi/copy-file-path ()
+        "Copy the current buffer's file path to the kill ring."
+        (interactive)
+        (if-let* ((path (buffer-file-name)))
+            (progn (kill-new path) (message "Copied: %s" path))
+          (user-error "Buffer is not visiting a file")))
+
+      (defun abi/copy-file-path-relative ()
+        "Copy the current file's path, relative to the project root."
+        (interactive)
+        (let* ((path (or buffer-file-name
+                         (user-error "Buffer is not visiting a file")))
+               (root (or (projectile-project-root)
+                         (user-error "Not in a project")))
+               (relative (file-relative-name (file-truename path)
+                                             (file-truename root))))
+          (kill-new relative)
+          (message "Copied: %s" relative)))
+
+      (defun abi/copy-this-file (new)
+        "Copy the current file on disk to NEW, staying in the original."
+        (interactive
+         (list (if buffer-file-name
+                   (read-file-name "Copy to: " nil nil nil
+                                   (file-name-nondirectory buffer-file-name))
+                 (user-error "Buffer is not visiting a file"))))
+        (copy-file buffer-file-name new 1)
+        (message "Copied to: %s" new))
+
+      (defun abi/delete-this-file ()
+        "Move the current file to the trash and kill its buffer."
+        (interactive)
+        (let ((path (or buffer-file-name
+                        (user-error "Buffer is not visiting a file"))))
+          (when (yes-or-no-p (format "Delete %s? " (abbreviate-file-name path)))
+            (when (file-exists-p path)
+              (delete-file path t))
+            (set-buffer-modified-p nil)  ; Already confirmed
+            (kill-buffer))))
       :bind (("C-c f f" . find-file)
     	 ("C-c f F" . find-file-other-window)
+    	 ("C-c f R" . rename-visited-file)
+    	 ("C-c f y" . abi/copy-file-path)
+    	 ("C-c f Y" . abi/copy-file-path-relative)
+    	 ("C-c f C" . abi/copy-this-file)
+    	 ("C-c f D" . abi/delete-this-file)
     	 ("C-c f s" . save-buffer)
     	 ("C-c f S" . write-file)
     	 ("C-s"     . save-buffer)
@@ -541,6 +606,8 @@ This shouldn't be needed anymore, but we'll keep them around, just in case we ru
       ;; kill it. I always want to kill the active buffer; let's
       ;; disable that behaviour.
       (confirm-kill-processes nil)
+
+      (delete-by-moving-to-trash t)
 
       ;; Backup file retention policy
       (kept-new-versions 4)
@@ -565,7 +632,7 @@ Watch for external file changes and automatically update affected buffers.
   (use-package autorevert
     :ensure nil
     :custom
-    (auto-revert-interval 2)
+    (auto-revert-interval 1)
     (auto-revert-verbose nil)
     (auto-revert-check-vc-info nil)
     (auto-revert-remote-files nil)
@@ -755,6 +822,47 @@ Let's make the current process act as a server for =emacsclient= instances, if n
   	  (server-start)))
 #+end_src
 
+** Quit/session
+Quit, restart and session commands.
+#+begin_src emacs-lisp
+  (defun abi/restart-server ()
+    "Restart the Emacs server.
+Stopping the server disconnects its clients, closing their frames."
+    (interactive)
+    (server-force-delete)
+    (server-start))
+
+  (defun abi/reopen-frame-after-restart ()
+    "Open a frame once a new Emacs daemon replaces this one."
+    (call-process "setsid" nil 0 nil "-f" "sh" "-c"
+                  "unset ALTERNATE_EDITOR
+  for _ in $(seq 120); do
+    pid=$(timeout 5 emacsclient -s \"$2\" -e '(emacs-pid)' 2>/dev/null)
+    [ -n \"$pid\" ] && [ \"$pid\" != \"$1\" ] && exec emacsclient -s \"$2\" -c -n
+    sleep 0.5
+  done"
+                  "sh" (number-to-string (emacs-pid)) server-name))
+
+  (defun abi/restart-emacs ()
+    "Restart Emacs, reopening a frame if it runs as a daemon."
+    (interactive)
+    (when (and (daemonp) (executable-find "setsid"))
+      (add-hook 'kill-emacs-hook #'abi/reopen-frame-after-restart))
+    (unwind-protect (restart-emacs)
+      ;; Only reached if the restart is cancelled
+      (remove-hook 'kill-emacs-hook #'abi/reopen-frame-after-restart)))
+
+  (defvar-keymap abi/quit-map
+    :doc "Quit and session commands."
+    "q" #'save-buffers-kill-terminal
+    "Q" #'save-buffers-kill-emacs
+    "r" #'abi/restart-emacs
+    "R" #'abi/restart-server
+    "s" #'bufferlo-bookmarks-save
+    "l" #'bufferlo-bookmarks-load-interactive)
+  (keymap-set mode-specific-map "q" abi/quit-map)
+#+end_src
+
 * Look & Feel
 ** TODO Theme
 Emacs has no built-in "theme changed" hook, yet several of my customisations
@@ -813,6 +921,9 @@ TODO(abi): maybe expand on this and turn it into a little package.
       (doom       . (:light doom-one-light :dark doom-one)))
     "Light/dark theme variants per theme system.")
 
+  (defvar abi/theme-mode-override nil
+    "When non-nil (`light' or `dark'), overrides time-based theme selection.")
+
   (defun abi/current-theme-system ()
     "Detect the active theme system from `custom-enabled-themes'."
     (when-let* ((active (car custom-enabled-themes)))
@@ -820,16 +931,27 @@ TODO(abi): maybe expand on this and turn it into a little package.
        ((eq active 'catppuccin) 'catppuccin)
        ((string-prefix-p "doom-" (symbol-name active)) 'doom))))
 
-  (defun abi/auto-synchronize-theme ()
-    "Automatically switch between light and dark themes based on time of day."
+  (defun abi/current-theme-mode ()
+    "Return `light' or `dark' for the currently active theme."
     (let* ((system (abi/current-theme-system))
-  	 (variants (alist-get system abi/theme-variants))
-           (start-time 5)
-           (end-time 8)
-           (hour (nth 2 (decode-time (current-time))))
-           (desired (if (member hour (number-sequence start-time end-time))
-                        (plist-get variants :light)
-                      (plist-get variants :dark))))
+           (variants (alist-get system abi/theme-variants))
+           (current (pcase system
+                      ('catppuccin catppuccin-flavor)
+                      ('doom (car custom-enabled-themes)))))
+      (if (eq current (plist-get variants :light)) 'light 'dark)))
+
+  (defun abi/time-based-theme-mode ()
+    "Return `light' or `dark' based on the time of day."
+    (let ((start-time 5)
+          (end-time 8)
+          (hour (nth 2 (decode-time (current-time)))))
+      (if (member hour (number-sequence start-time end-time)) 'light 'dark)))
+
+  (defun abi/apply-theme-mode (mode)
+    "Apply light or dark MODE for the active theme system."
+    (let* ((system (abi/current-theme-system))
+           (variants (alist-get system abi/theme-variants))
+           (desired (plist-get variants (if (eq mode 'light) :light :dark))))
       (pcase system
         ('catppuccin
          (unless (eq catppuccin-flavor desired)
@@ -839,6 +961,28 @@ TODO(abi): maybe expand on this and turn it into a little package.
          (unless (eq (car custom-enabled-themes) desired)
     	 (setq doom-theme desired)
            (load-theme desired :no-confirm))))))
+
+  (defun abi/auto-synchronize-theme ()
+    "Switch between light and dark themes based on time of day.
+  Honors `abi/theme-mode-override' when set."
+    (abi/apply-theme-mode (or abi/theme-mode-override (abi/time-based-theme-mode))))
+
+  (defun abi/toggle-theme ()
+    "Toggle light/dark mode, overriding automatic time-based switching."
+    (interactive)
+    (let ((next (if (eq (abi/current-theme-mode) 'light) 'dark 'light)))
+      (setq abi/theme-mode-override next)
+      (abi/apply-theme-mode next)
+      (message "Theme: %s mode (manual override; `abi/resume-auto-theme' to restore)" next)))
+
+  (defun abi/resume-auto-theme ()
+    "Clear the manual override and resync the theme to the time of day."
+    (interactive)
+    (setq abi/theme-mode-override nil)
+    (abi/auto-synchronize-theme)
+    (message "Theme: automatic (time-based)"))
+
+  (bind-key "C-c t T" #'abi/toggle-theme)
 
   ;; Check every 15 minutes
   ;; NOTE(abi): deferred to `elpaca-after-init' so the theme is loaded
@@ -860,13 +1004,7 @@ I'm also working on my own soft pastel dark theme, =abi-theme=.  It lives as a l
   (defvar abi/windows-font "JetBrainsMono NFM-14" "Default font for Windows.")
   (defvar abi/linux-font "Maple Mono NF-14" "Default font for GNU/Linux.")
 
-  (defun abi/default-frame-font (FRAME FONT-NAME)
-    "Set the default font for a given frame. 'FRAME' is the frame to configure. 'FONT-NAME' is the font to set."
-    (with-selected-frame FRAME
-      (when (find-font (font-spec :name (car (split-string FONT-NAME "-"))))
-        (set-frame-font FONT-NAME t t))))
-
-  ;; Set default font for the target platform, on a per-frame basis
+  ;; Set the default font as a frame parameter, so that daemon frames get it too
   ;; NOTE(abi): for Windows we ensure font anti-aliasing and hinting.
   (let ((default-font
          (cond ((eq system-type 'windows-nt)
@@ -874,24 +1012,26 @@ I'm also working on my own soft pastel dark theme, =abi-theme=.  It lives as a l
                ((eq system-type 'gnu/linux) abi/linux-font)
                (t nil))))
     (when default-font
-      (if (daemonp)
-          (add-hook 'after-make-frame-functions
-                    (lambda (FRAME) (abi/default-frame-font FRAME default-font)))
-        ;; For non-daemon mode, set the font for the initial and all subsequent frames as well
-        (add-to-list 'initial-frame-alist `(font . ,default-font))
-        (add-to-list 'default-frame-alist `(font . ,default-font)))))
+      (add-to-list 'default-frame-alist `(font . ,default-font))
+      (unless (daemonp)
+        (add-to-list 'initial-frame-alist `(font . ,default-font)))))
 #+end_src
 
 *** Font scaling
 You can use the binding =CTRL +/-= for zooming in and out. You can also use =CTRL with the mouse wheel=.
 #+begin_src emacs-lisp
+  (defun abi/text-scale-reset ()
+    "Reset the buffer's text to its default size."
+    (interactive)
+    (text-scale-set (if (derived-mode-p 'treemacs-mode)
+                        treemacs-text-scale
+                      0)))
+
   (bind-keys ("C-+" . text-scale-increase)
-  	   ("C--" . text-scale-decrease)
-  	   ("<C-wheel-up>" . text-scale-increase)
-  	   ("<C-wheel-down>" . text-scale-decrease)
-  	   ("C-0" . (lambda (&rest _)
-  		      (interactive)
-  		      (text-scale-set 0))))
+             ("C--" . text-scale-decrease)
+             ("<C-wheel-up>" . text-scale-increase)
+             ("<C-wheel-down>" . text-scale-decrease)
+             ("C-0" . abi/text-scale-reset))
 #+end_src
 
 ** Icons
@@ -918,6 +1058,13 @@ Nerd fonts are great, let's used them for icon fonts.
       "Enable nerd-icons-dired-mode only for local directories."
       (unless (file-remote-p default-directory)
         (nerd-icons-dired-mode 1)))
+
+    (defun abi/dired-refresh-icons ()
+      "Redraw nerd-icons in the current buffer if `nerd-icons-dired-mode' is on.
+  For packages that change the listing without running
+  `dired-after-readin-hook', where nerd-icons-dired draws its icons."
+      (when (bound-and-true-p nerd-icons-dired-mode)
+        (nerd-icons-dired--refresh)))
     :hook (dired-mode . abi/nerd-icons-dired-mode-unless-remote))
 #+end_src
 
@@ -1038,6 +1185,7 @@ Easily distingish buffers not associated to a file with =solaire-mode=.
     (sleek-modeline-show-modal-state t)
     (sleek-modeline-hide-modal-inactive nil)
     (sleek-modeline-lsp-show-name t)
+    (sleek-modeline-lsp-collapse-names t)
     (sleek-modeline-hide-project-name-inactive nil)
     (sleek-modeline-hide-inactive nil)
     :config
@@ -1113,30 +1261,53 @@ IMPORTANT(abi): we avoid using =global-display-line-numbers-mode= because it doe
   ;; PERF(abi): skip per-buffer (on-the-fly) width computations by explicitly defining it.
   (use-package display-line-numbers
     :ensure nil
+    :preface
+    (defun abi/toggle-relative-line-numbers ()
+      "Toggle between absolute and relative line numbers."
+      (interactive)
+      (setq display-line-numbers-type
+            (if (eq display-line-numbers-type 'relative)
+                t
+              'relative))
+      (display-line-numbers-mode))
     :hook
     ((prog-mode conf-mode) . display-line-numbers-mode)
+    :bind
+    (("C-c t N" . display-line-numbers-mode)
+     ("C-c t r" . abi/toggle-relative-line-numbers))
     :config
     (setq-default display-line-numbers-width 3
                   display-line-numbers-wide t
-  		display-line-numbers-type 'relative)
-    (bind-key* (kbd "C-c t n") #'(lambda (&rest _)
-  				 "Toggle line numbers."
-  				 (interactive)
-  				 (display-line-numbers-mode 'toggle)))
-    (bind-key* (kbd "C-c t r") #'(lambda (&rest _)
-                                   "Toggle between absolute and relative line numbers."
-                                   (interactive)
-                                   (setq display-line-numbers-type
-                                         (if (eq display-line-numbers-type 'relative)
-                                             t
-                                           'relative))
-                                   (display-line-numbers-mode))))
+                  display-line-numbers-type 'relative))
 #+end_src
 
 *** Line wrapping toggles
 #+begin_src emacs-lisp
-  (bind-key* "C-c t v" #'visual-line-mode)
-  (bind-key* "C-c t l" #'toggle-truncate-lines)
+  (bind-key "C-c t v" #'visual-line-mode)
+  (bind-key "C-c t l" #'toggle-truncate-lines)
+  (bind-key "C-c t c" #'display-fill-column-indicator-mode)
+#+end_src
+
+*** Misc toggles
+#+begin_src emacs-lisp
+  (bind-key "C-c t R" #'read-only-mode)
+  (bind-key "C-c t p" #'prettify-symbols-mode)
+  (bind-key "C-c t F" #'toggle-frame-fullscreen)
+#+end_src
+
+*** Narrowing toggle
+Hide everything but the selection (or the current function), so that commands only act on it.
+#+begin_src emacs-lisp
+  (defun abi/toggle-narrow ()
+    "Narrow to the selection or current function, or widen if already narrowed."
+    (interactive)
+    (cond ((buffer-narrowed-p) (widen))
+          ((use-region-p)
+           (narrow-to-region (region-beginning) (region-end))
+           (deactivate-mark))
+          (t (narrow-to-defun))))
+
+  (bind-key "C-c t n" #'abi/toggle-narrow)
 #+end_src
 
 *** Line spacing
@@ -1161,12 +1332,9 @@ Phantom cursor overlays for the active region ends.
     :ensure nil
     :init (add-to-list 'load-path (expand-file-name "region-cursors/" abi/emacs-dev-dir))
     :custom
-    (region-cursors-cursor-shape 'box)
-    (region-cursors-animation 'pulse)
-    (region-cursors-animation-delay 0.75)
-    (region-cursors-disable-hl-line-mode t)
-    (region-cursors-rectangle-mode-support t)
     (region-cursors-disabled-modes '(org-mode))
+    ;;(region-cursors-rectangle-mode-support t)
+    ;;(region-cursors-show-selection-size 'badge)
     :config
     (region-cursors-mode 1))
 #+end_src
@@ -1216,8 +1384,7 @@ Phantom cursor overlays for the active region ends.
                                   while_statement)))
     :hook
     ((python-base-mode yaml-mode) . indent-bars-mode)
-    :config
-    (bind-key* "C-c t i" #'indent-bars-mode))
+    :bind ("C-c t i" . indent-bars-mode))
 #+end_src
 
 *** Underline display
@@ -1232,8 +1399,19 @@ Make it easier to focus on the current line by highlighting it.
   (use-package hl-line
     :ensure nil
     :config
-    (bind-key* "C-c t h" #'hl-line-mode)
+    (bind-key "C-c t h" #'hl-line-mode)
     (global-hl-line-mode t))
+#+end_src
+
+Pulse the current line briefly after jumps and window switches to ease reorientation.
+#+begin_src emacs-lisp
+  (use-package pulsar
+    :config
+    (setq pulsar-pulse t
+          pulsar-delay 0.055
+          pulsar-iterations 10
+          pulsar-face 'pulsar-generic)
+    (pulsar-global-mode 1))
 #+end_src
 
 Highlight hex color strings by applying matching background faces.
@@ -1242,7 +1420,7 @@ Highlight hex color strings by applying matching background faces.
     :defer t
     :hook (prog-mode . rainbow-mode)
     :config
-    (bind-key* "C-c t c" #'rainbow-mode))
+    (bind-key "C-c t C" #'rainbow-mode))
 #+end_src
 
 Escape sequences are not plain text and need to be interpreted. By highlighting them we provide a visual cue which can help prevent errors.
@@ -1255,7 +1433,7 @@ Escape sequences are not plain text and need to be interpreted. By highlighting 
 
 * Essentials
 ** TODO Minibuffer completion
-Case-insensitive completions, recursive minibuffer instances and increased history length.
+Case-insensitive completions, recursive minibuffer instances and increased history length. =M-x= only lists commands relevant to the current modes.
 #+begin_src emacs-lisp
   (use-package emacs
     :ensure nil
@@ -1264,7 +1442,48 @@ Case-insensitive completions, recursive minibuffer instances and increased histo
     (read-buffer-completion-ignore-case t)
     (read-file-name-completion-ignore-case t)
     (enable-recursive-minibuffers t)
+    (read-extended-command-predicate #'command-completion-default-include-p)
     (history-length 1000))
+#+end_src
+
+Persist minibuffer history across sessions.
+#+begin_src emacs-lisp
+  (use-package savehist
+    :ensure nil
+    :preface
+    (defvar abi/saved-registers nil
+      "Text registers, kept across sessions by `savehist'.")
+
+    ;; NOTE(abi): `savehist' skips every register if any of them can't be written to
+    ;;            a file (e.g. a saved position), so save only the text ones.
+    (defun abi/save-registers ()
+      "Copy the text registers into `abi/saved-registers'."
+      (setq abi/saved-registers
+            (cl-loop for (name . value) in register-alist
+                     when (stringp value)
+                     collect (cons name (substring-no-properties value)))))
+    :custom
+    (history-delete-duplicates t)
+    :config
+    (add-to-list 'savehist-additional-variables 'abi/saved-registers)
+    (add-hook 'savehist-save-hook #'abi/save-registers)
+    (savehist-mode 1)
+    (pcase-dolist (`(,name . ,value) abi/saved-registers)
+      (set-register name value)))
+#+end_src
+
+Toggle the =M-x= mode filter.
+#+begin_src emacs-lisp
+  (defun abi/toggle-command-filter ()
+    "Toggle filtering of `M-x' candidates by the current buffer's modes."
+    (interactive)
+    (setopt read-extended-command-predicate
+            (unless read-extended-command-predicate
+              #'command-completion-default-include-p))
+    (message "Command mode filter %s"
+             (if read-extended-command-predicate "on" "off")))
+
+  (bind-key "C-c t x" #'abi/toggle-command-filter)
 #+end_src
 
 Show minibuffer recursion depth when nested prompts are active.
@@ -1318,6 +1537,14 @@ Minimalistic completion UI, based on the default completion system.
     			   (text-scale-set -1))))
 #+end_src
 
+Remember past prompts, so that they can be resumed.
+#+begin_src emacs-lisp
+  (use-package vertico-repeat
+    :ensure nil
+    :after vertico
+    :hook (minibuffer-setup . vertico-repeat-save))
+#+end_src
+
 Floating frame for =vertico=.
 #+begin_src emacs-lisp
   (use-package vertico-posframe
@@ -1348,18 +1575,31 @@ Out-of-order pattern matching for space-separated components.
     :demand t
     :bind (("C-c b b" . consult-buffer)
            ("C-c f r" . consult-recent-file)
-           ("C-c k" . consult-yank-from-kill-ring)
-           ("C-c e e" . consult-compile-error)
+           ("C-c i y" . consult-yank-from-kill-ring)
+           ("C-c d e" . consult-compile-error)
            (:map minibuffer-local-map
                  ("C-r" . consult-history)))
     :custom
     (consult-narrow-key "<")
     (consult-fd-args "fd --full-path --hidden --color=never")
-    (consult-project-root-function #'(lambda(&rest _)
+    (consult-project-function #'(lambda (&rest _)
                                        (when (fboundp 'projectile-project-root)
                                          (projectile-project-root))))
     :config
     (keymap-set consult-narrow-map (concat consult-narrow-key " ?") #'consult-narrow-help))
+#+end_src
+
+Jump to a recent, bookmarked or project directory from any file prompt, or open one straight in =dired=.
+#+begin_src emacs-lisp
+  (use-package consult-dir
+    :after vertico
+    :bind (("C-c f d" . consult-dir)
+           (:map vertico-map
+                 ("C-x C-d" . consult-dir)
+                 ("C-x C-j" . consult-dir-jump-file)))
+    :custom
+    (consult-dir-project-list-function #'consult-dir-projectile-dirs)
+    (consult-dir-default-command #'consult-dir-dired))
 #+end_src
 
 Helpful, colorful annotations for completion candidates.
@@ -1372,14 +1612,6 @@ Helpful, colorful annotations for completion candidates.
   	       ("M-i" . marginalia-cycle)))
     :config
     (marginalia-mode 1))
-#+end_src
-
-Store selection history for completion lists.
-#+begin_src emacs-lisp
-  (use-package savehist
-    :ensure nil
-    :config
-    (savehist-mode 1))
 #+end_src
 
 ** In-buffer completion
@@ -1415,13 +1647,51 @@ Store selection history for completion lists.
     (company-box-doc-enable nil))
 #+end_src
 
+** Isearch
+#+begin_src emacs-lisp
+  (use-package isearch
+    :ensure nil
+    :custom
+    (isearch-lazy-count t)
+    :bind (:map isearch-mode-map
+                ("C-n" . isearch-repeat-forward)
+                ("C-p" . isearch-repeat-backward)
+                ("<escape>" . isearch-abort)))
+#+end_src
+
 ** Modal editing
 #+begin_src emacs-lisp
   (use-package meow
     :config
+    ;; Open the help menu instead of translating to `C-h'
+    (setq meow-keypad-start-keys (assq-delete-all ?h meow-keypad-start-keys))
+    ;; Free the Meta prefix for major-mode menus
+    (setq meow-keypad-meta-prefix nil)
+
+    ;; NOTE(abi): Emacs sees TAB and RET as `C-i' and `C-m', so meow's popup hides or
+    ;;            mislabels them.
+    (defun abi/meow-popup-show-tab-ret (popup)
+      "Show TAB and RET by name in POPUP, meow's keypad popup keymap."
+      (let ((source (if meow--keypad-keys
+                        (meow--keypad-lookup-key (kbd (meow--keypad-format-keys)))
+                      (meow--get-leader-keymap))))
+        (when (and popup (keymapp source)
+                   (not (or meow--use-meta meow--use-both meow--use-literal)))
+          (map-keymap
+           (lambda (key def)
+             (when (memq key '(?\t ?\r))
+               (when meow--keypad-keys
+                 (define-key popup (vector (+ key 96)) nil)) ; C-i -> i, C-m -> m
+               (define-key popup (vector key) def)))
+           source)))
+      popup)
+    (advice-add 'meow--keypad-get-keymap-for-describe :filter-return
+                #'abi/meow-popup-show-tab-ret)
+
     (dolist (mode '(comint-mode
                 	  eshell-mode
-                	  shell-mode))
+                	  shell-mode
+                	  inferior-emacs-lisp-mode))
       (add-to-list 'meow-mode-state-list (cons mode 'insert)))
 
     (add-to-list 'meow-mode-state-list '(shell-command-mode . normal))
@@ -1429,14 +1699,32 @@ Store selection history for completion lists.
     (add-hook 'git-commit-setup-hook (lambda () (meow--switch-state 'insert)))
 
     (define-prefix-command 'abi/meow-z-map)
-    (define-key abi/meow-z-map "z" 'recenter-top-bottom)
-    (define-key abi/meow-z-map "t" 'recenter)
-    (define-key abi/meow-z-map "b" (lambda () (interactive) (recenter -1)))
+    (define-key abi/meow-z-map "z" 'recenter)
+    (defun abi/recenter-top ()
+      "Scroll so the current line is at the top of the window."
+      (interactive)
+      (recenter 0))
+    (defun abi/recenter-bottom ()
+      "Scroll so the current line is at the bottom of the window."
+      (interactive)
+      (recenter -1))
+    (define-key abi/meow-z-map "t" 'abi/recenter-top)
+    (define-key abi/meow-z-map "b" 'abi/recenter-bottom)
     (define-key abi/meow-z-map "a" 'hs-toggle-hiding)
     (define-key abi/meow-z-map "o" 'hs-show-block)
     (define-key abi/meow-z-map "c" 'hs-hide-block)
     (define-key abi/meow-z-map "R" 'hs-show-all)
     (define-key abi/meow-z-map "M" 'hs-hide-all)
+    (with-eval-after-load 'which-key
+      (which-key-add-keymap-based-replacements abi/meow-z-map
+        "z" '("line to center" . recenter)
+        "t" '("line to top" . abi/recenter-top)
+        "b" '("line to bottom" . abi/recenter-bottom)
+        "a" '("toggle fold" . hs-toggle-hiding)
+        "o" '("open fold" . hs-show-block)
+        "c" '("close fold" . hs-hide-block)
+        "R" '("open all folds" . hs-show-all)
+        "M" '("close all folds" . hs-hide-all)))
 
     (define-prefix-command 'abi/meow-go-map)
     (define-key abi/meow-go-map "g" 'beginning-of-buffer)
@@ -1447,8 +1735,9 @@ Store selection history for completion lists.
     (define-key abi/meow-go-map "i" 'lsp-find-implementation)
     (define-key abi/meow-go-map "f" 'find-file-at-point)
     (define-key abi/meow-go-map "b" 'xref-go-back)
-    (define-key abi/meow-go-map "c" 'comment-line)
-    (define-key abi/meow-go-map "l" 'consult-goto-line)
+    (define-key abi/meow-go-map "c" 'avy-goto-char)
+    (define-key abi/meow-go-map "l" 'avy-goto-line)
+    (define-key abi/meow-go-map "L" 'consult-goto-line)
     (define-key abi/meow-go-map "m" 'consult-mark)
     (define-key abi/meow-go-map "M" 'consult-global-mark)
     (define-key abi/meow-go-map "o" 'consult-outline)
@@ -1456,27 +1745,112 @@ Store selection history for completion lists.
     (define-key abi/meow-go-map "S" 'consult-imenu-multi)
 
     (define-prefix-command 'abi/meow-search-map)
-    (define-key abi/meow-search-map "/" 'consult-line)
+    (define-key abi/meow-search-map "s" 'consult-line)
+    (define-key abi/meow-search-map "." 'vertico-repeat)
     (define-key abi/meow-search-map "l" 'consult-line-multi)
     (define-key abi/meow-search-map "r" 'consult-ripgrep)
+    (define-key abi/meow-search-map "R" 'consult-register)
     (define-key abi/meow-search-map "f" 'consult-fd)
     (define-key abi/meow-search-map "g" 'consult-grep)
     (define-key abi/meow-search-map "i" 'isearch-forward)
     (define-key abi/meow-search-map "I" 'isearch-backward)
     (define-key abi/meow-search-map "q" 'query-replace)
     (define-key abi/meow-search-map "Q" 'query-replace-regexp)
+    (define-key abi/meow-search-map "x" 'xref-find-references-and-replace)
     (define-key abi/meow-search-map "o" 'occur)
     (define-key abi/meow-search-map "L" 'consult-locate)
+
+    ;; NOTE(abi): meow deletes by pressing `C-d', which is rebound to `duplicate-dwim'.
+    (setq meow--kbd-delete-char "<deletechar>")
+
+    (defun abi/meow-delete-line (n)
+      "Cut N whole lines, newline included, like Vim's `dd'."
+      (interactive "p")
+      (kill-whole-line n))
+
+    (defun abi/meow-delete-word (n)
+      "Cut up to the start of the Nth next word, like Vim's `dw'."
+      (interactive "p")
+      (kill-region (point) (progn (forward-to-word n) (point))))
+
+    (defun abi/meow-delete-word-end (n)
+      "Cut up to the end of the Nth word, like Vim's `de'."
+      (interactive "p")
+      (kill-region (point) (progn (forward-word n) (point))))
+
+    (defun abi/meow-delete-word-back (n)
+      "Cut back to the start of the Nth previous word, like Vim's `db'."
+      (interactive "p")
+      (kill-region (point) (progn (backward-word n) (point))))
+
+    (defun abi/meow-delete-to-bol ()
+      "Cut back to the beginning of the line, like Vim's `d0'."
+      (interactive)
+      (kill-line 0))
+
+    (define-prefix-command 'abi/meow-delete-map)
+    (define-key abi/meow-delete-map "d" 'abi/meow-delete-line)
+    (define-key abi/meow-delete-map "w" 'abi/meow-delete-word)
+    (define-key abi/meow-delete-map "e" 'abi/meow-delete-word-end)
+    (define-key abi/meow-delete-map "b" 'abi/meow-delete-word-back)
+    (define-key abi/meow-delete-map "$" 'kill-line)
+    (define-key abi/meow-delete-map "0" 'abi/meow-delete-to-bol)
+    (define-key abi/meow-delete-map "f" 'zap-to-char)
+    (define-key abi/meow-delete-map "t" 'zap-up-to-char)
+
+    (defun abi/meow-zero ()
+      "Expand the selection by 10 when one is active, like `meow-expand-0'.
+  Otherwise move to the beginning of the line, like Vim's `0'.  Counts such
+  as 10 still work, since meow reads digits after the first one itself."
+      (interactive)
+      (if (region-active-p)
+          (meow-expand 0)
+        (call-interactively #'abi/smart-move-beginning-of-line)))
+
+    (defun abi/meow--linewise-kill-p ()
+      "Return non-nil if the text `meow-yank' would paste ends in a newline."
+      (let* ((select-enable-clipboard meow-use-clipboard)
+             (kill (current-kill 0 t)))
+        (and kill (string-suffix-p "\n" kill))))
+
+    (defun abi/meow-paste-after (n)
+      "Paste N times after the cursor, like Vim's `p'.
+  Text ending in a newline is pasted as whole lines below the current one."
+      (interactive "p")
+      (if (abi/meow--linewise-kill-p)
+          (progn
+            (forward-line 1)
+            (when (and (eobp) (not (bolp)))
+              (newline))
+            (save-excursion (dotimes (_ n) (meow-yank)))
+            (back-to-indentation))
+        (unless (eolp)
+          (forward-char))
+        (dotimes (_ n) (meow-yank))
+        (backward-char)))
+
+    (defun abi/meow-paste-before (n)
+      "Paste N times before the cursor, like Vim's `P'.
+  Text ending in a newline is pasted as whole lines above the current one."
+      (interactive "p")
+      (if (abi/meow--linewise-kill-p)
+          (progn
+            (beginning-of-line)
+            (save-excursion (dotimes (_ n) (meow-yank)))
+            (back-to-indentation))
+        (dotimes (_ n) (meow-yank))
+        (backward-char)))
 
     (defun meow-setup ()
       (setq meow-cheatsheet-layout meow-cheatsheet-layout-qwerty)
       (meow-motion-define-key
        '("j" . meow-next)
        '("k" . meow-prev)
+       '("g" . abi/meow-go-map)
        '("<escape>" . keyboard-quit))
 
       (meow-normal-define-key
-       '("0" . meow-expand-0)
+       '("0" . abi/meow-zero)
        '("9" . meow-expand-9)
        '("8" . meow-expand-8)
        '("7" . meow-expand-7)
@@ -1491,6 +1865,8 @@ Store selection history for completion lists.
        '("%" . forward-sexp)
        '("{" . backward-paragraph)
        '("}" . forward-paragraph)
+       '("^" . abi/smart-move-beginning-of-line)
+       '("$" . abi/smart-move-end-of-line)
        '("=" . indent-region)
        '("<" . indent-rigidly-left-to-tab-stop)
        '(">" . indent-rigidly-right-to-tab-stop)
@@ -1501,13 +1877,13 @@ Store selection history for completion lists.
        '("]" . meow-end-of-thing)
        '("a" . meow-append)
        '("A" . meow-block)
-       '("b" . meow-back-word)
-       '("B" . meow-back-symbol)
+       '("b" . backward-word)
+       '("B" . meow-back-word)
        '("c" . meow-change)
-       '("d" . meow-delete)
-       '("D" . kill-line)
-       '("e" . meow-next-word)
-       '("E" . meow-next-symbol)
+       '("d" . abi/meow-delete-map)
+       '("D" . duplicate-dwim)
+       '("e" . forward-word)
+       '("E" . meow-next-word)
        '("f" . meow-find)
        '("g" . abi/meow-go-map)
        '("G" . meow-grab)
@@ -1516,29 +1892,31 @@ Store selection history for completion lists.
        '("i" . meow-insert)
        '("I" . meow-to-block)
        '("j" . meow-next)
-       '("J" . meow-join)
+       '("J" . meow-next-expand)
        '("k" . meow-prev)
        '("K" . meow-prev-expand)
        '("l" . meow-right)
        '("L" . meow-right-expand)
-       '("m" . meow-next-expand)
+       '("m" . meow-join)
        '("n" . meow-search)
+       '("N" . meow-next-symbol)
        '("o" . meow-open-below)
        '("O" . meow-open-above)
-       '("p" . meow-yank)
+       '("p" . abi/meow-paste-after)
+       '("P" . abi/meow-paste-before)
        '("q" . meow-quit)
        '("Q" . meow-goto-line)
        '("r" . meow-replace)
        '("R" . meow-swap-grab)
        '("s" . meow-line)
+       '("S" . meow-mark-symbol)
        '("t" . meow-till)
        '("u" . undo-fu-only-undo)
        '("U" . undo-fu-only-redo)
        '("v" . meow-visit)
-       '("w" . meow-mark-word)
-       '("W" . meow-mark-symbol)
+       '("w" . forward-to-word)
+       '("W" . meow-mark-word)
        '("x" . meow-kill)
-       '("X" . meow-goto-line)
        '("y" . meow-save)
        '("Y" . meow-sync-grab)
        '("z" . abi/meow-z-map)
@@ -1548,6 +1926,7 @@ Store selection history for completion lists.
        '("_" . back-to-indentation)
        '("'" . meow-bounds-of-thing)
        '("<escape>" . meow-cancel-selection)
+       '("/" . comment-line)
        '("SPC" . meow-keypad))
 
       (meow-leader-define-key
@@ -1561,6 +1940,7 @@ Store selection history for completion lists.
        '("8" . meow-digit-argument)
        '("9" . meow-digit-argument)
        '("0" . meow-digit-argument)
+       '("u" . meow-universal-argument)
        '("SPC" . execute-extended-command)
        '("." . find-file)
        '("," . consult-buffer)
@@ -1570,12 +1950,32 @@ Store selection history for completion lists.
     (meow-setup)
     (meow-global-mode 1)
 
+    ;; HTML/XML tags
+    (defconst abi/meow-tag-thing
+      '(pair-regexp ("<[[:alpha:]]\\([^>]*[^/>]\\)?>") ("</[^>]*>"))
+      "Opening tags (not self-closing <br/> or <!-- comments -->) / closing tags.")
+
+    (defun abi/meow-inner-of-tag ()
+      "Content between the enclosing tags, with surrounding whitespace trimmed."
+      (when-let* ((b (funcall (meow--thing-parse abi/meow-tag-thing t))))
+        (save-excursion
+          (cons (progn (goto-char (car b)) (skip-chars-forward " \t\n") (point))
+                (progn (goto-char (cdr b)) (skip-chars-backward " \t\n") (point))))))
+
+    (meow-thing-register 'tag #'abi/meow-inner-of-tag abi/meow-tag-thing)
+    (add-to-list 'meow-char-thing-table '(?t . tag))
+
+    ;; Angle brackets (generics & templates)
+    ;; NOTE(abi): stray < or > (e.g. ->, =>) can throw off the pair matching.
+    (meow-thing-register 'angle '(pair ("<") (">")) '(pair ("<") (">")))
+    (add-to-list 'meow-char-thing-table '(?a . angle))
+
     (with-eval-after-load 'projectile
       (meow-leader-define-key
        '("p" . projectile-command-map)))
 
-    (meow-normal-define-key
-     '("/" . abi/meow-search-map)))
+    (meow-leader-define-key
+     '("s" . abi/meow-search-map)))
 #+end_src
 
 ** Org mode
@@ -1592,17 +1992,40 @@ Note that Org is intentionally left as a built-in package; Emacs 30+ ships a rec
       (interactive)
       (find-file
        (completing-read "Agenda file: " org-agenda-files)))
+
+    (defvar-keymap abi/org-map
+      :doc "Commands acting on the current Org buffer."
+      "t" #'org-todo
+      "s" #'org-schedule
+      "d" #'org-deadline
+      "p" #'org-priority
+      "i" #'org-insert-link
+      "e" #'org-export-dispatch)
+
+    ;; NOTE(abi): meow's keypad ignores major-mode `C-c' bindings, so Org buffers get
+    ;;            their own leader map.
+    (defvar-keymap abi/org-leader-map
+      :doc "Leader map for Org buffers: the global one plus `abi/org-map'."
+      :parent mode-specific-map
+      "m" (cons "org" abi/org-map))
+
+    (defun abi/org-setup-leader ()
+      "Make `abi/org-map' available under `SPC m' in this buffer."
+      (setq-local meow-keypad-leader-dispatch abi/org-leader-map))
+
+    (with-eval-after-load 'org
+      (keymap-set org-mode-map "C-c m" (cons "org" abi/org-map)))
     :bind
-    (("C-c o a" . org-agenda)
-     ("C-c o f" . abi/open-agenda-file)
-     ("C-c o c" . org-capture)
-     ("C-c o l" . org-store-link)
-     ("C-c o i" . org-insert-link)
-     ("C-c o t" . org-todo)
-     ("C-c o s" . org-schedule)
-     ("C-c o d" . org-deadline)
-     ("C-c o p" . org-priority)
-     ("C-c o e" . org-export-dispatch))
+    (("C-c n a" . org-agenda)
+     ("C-c o a" . org-agenda)
+     ("C-c n f" . abi/open-agenda-file)
+     ("C-c n c" . org-capture)
+     ("C-c n l" . org-store-link)
+     ("C-c n u" . abi/uni-agenda)
+     ("C-c n r" . abi/uni-refresh-classes)
+     ("C-c n j" . org-clock-goto)
+     ("C-c n b" . org-switchb))
+    :hook (org-mode . abi/org-setup-leader)
     :custom-face
     (org-block ((t (:background unspecified :extend nil))))
     (org-block-begin-line ((t (:background unspecified :extend nil :slant italic))))
@@ -1678,10 +2101,45 @@ Note that Org is intentionally left as a built-in package; Emacs 30+ ships a rec
        ("@creative" . ?c)
        ("@email". ?e)
        ("@calls" . ?a)
-       ("@errands" . ?r)))
-    (org-agenda-files (list (expand-file-name "agenda/personal.org" abi/notes-dir)
+       ("@errands" . ?r)
+
+       ;; University (entry types)
+       ("exam" . ?x)
+       ("assignment" . ?s)
+       ("lab" . ?b)
+       ("project" . ?j)))
+    (org-agenda-files (list (expand-file-name "inbox.org" abi/notes-dir)
+        		      (expand-file-name "agenda/personal.org" abi/notes-dir)
         		      (expand-file-name "agenda/projects.org" abi/notes-dir)
-        		      (expand-file-name "agenda/work.org" abi/notes-dir)))
+        		      (expand-file-name "agenda/work.org" abi/notes-dir)
+        		      abi/uni-program-file
+        		      abi/uni-master-dir))
+    (org-refile-targets '((org-agenda-files :maxlevel . 2)))
+    (org-refile-use-outline-path 'file)
+    (org-outline-path-complete-in-steps nil)
+    (org-refile-allow-creating-parent-nodes 'confirm)
+    (org-capture-templates
+     '(("n" "Note" entry
+        (file+headline (lambda () (expand-file-name "inbox.org" abi/notes-dir)) "Notes")
+        "* %?\n%U\n%a"
+        :empty-lines 1)
+       ("u" "University")
+       ("ua" "Assignment (subject)" entry
+        (file+headline abi/uni--capture-master-file "Tasks")
+        "* TODO %^{Assignment} :assignment:\nDEADLINE: %^{Deadline}t\n%?"
+        :empty-lines 1)
+       ("ue" "Exam (subject)" entry
+        (file+headline abi/uni--capture-master-file "Exams")
+        "* %^{Exam} :exam:\n%^{Date and time}T\n%?"
+        :empty-lines 1)
+       ("un" "Lecture note (subject)" entry
+        (file+headline abi/uni--capture-notes-file "Notes")
+        "* %^{Title}\n%U\n%?"
+        :empty-lines 1)
+       ("up" "Program-wide note" entry
+        (file+headline abi/uni-program-file "Inbox")
+        "* %?\n%U"
+        :empty-lines 1)))
     :hook
     (org-mode . visual-line-mode)
     (org-mode . prettify-symbols-mode))
@@ -1706,6 +2164,16 @@ Better looking =Org Mode=.
     (org-modern-mode . org-modern-indent-mode))
 #+end_src
 
+Reveal hidden emphasis markers, links and entities only while point is on them.
+#+begin_src emacs-lisp
+  (use-package org-appear
+    :hook (org-mode . org-appear-mode)
+    :custom
+    (org-appear-autolinks t)
+    (org-appear-autoentities t)
+    (org-appear-autosubmarkers t))
+#+end_src
+
 #+begin_src emacs-lisp
   (use-package visual-fill-column
     :ensure (visual-fill-column
@@ -1718,6 +2186,229 @@ Better looking =Org Mode=.
     (setq-default visual-fill-column-width 110
                   visual-fill-column-center-text t))
 #+end_src
+
+Insert the URL on the clipboard as an Org link, using the page's title as its description.
+#+begin_src emacs-lisp
+  (use-package org-cliplink
+    :after org
+    :bind
+    (:map abi/org-map
+          ("y" . org-cliplink)))
+#+end_src
+*** University
+A lightweight workflow on top of plain Org files: free-form notes, per-subject /master/ files (tasks, deadlines and exams) and a class timetable generated from an ICS feed.
+
+Subjects come from each file's =#+FILETAGS:= and entry types from per-entry tags, so we can group and filter by either.
+
+Create the master and notes files for a new subject.
+#+begin_src emacs-lisp
+  (defun abi/uni-subjects ()
+    "Return the available subject names (basenames of master files)."
+    (when (file-directory-p abi/uni-master-dir)
+      (mapcar #'file-name-base
+              (directory-files abi/uni-master-dir nil "\\.org\\'"))))
+
+  (defun abi/uni-new-subject (name)
+    "Create pre-tagged master and notes Org files for subject NAME."
+    (interactive "sNew subject (tag-friendly) name: ")
+    (let* ((tag (replace-regexp-in-string "[^[:alnum:]_@#%]+" "_" name))
+           (master (expand-file-name (concat tag ".org") abi/uni-master-dir))
+           (notes  (expand-file-name (concat tag ".org") abi/uni-notes-dir)))
+      (make-directory abi/uni-master-dir t)
+      (make-directory abi/uni-notes-dir t)
+      (unless (file-exists-p master)
+        (with-temp-file master
+          (insert (format "#+TITLE: %s\n#+FILETAGS: :%s:\n\n* Info\n\n* Tasks\n\n* Exams\n"
+                          name tag))))
+      (unless (file-exists-p notes)
+        (with-temp-file notes
+          (insert (format "#+TITLE: %s — Notes\n#+FILETAGS: :%s:\n\n* Notes\n" name tag))))
+      (find-file master)
+      (message "Subject `%s' ready." tag)))
+#+end_src
+
+Prompt for an existing subject when capturing.
+#+begin_src emacs-lisp
+  (defun abi/uni--read-subject ()
+    "Prompt for an existing subject name."
+    (let ((subjects (abi/uni-subjects)))
+      (unless subjects
+        (user-error "No subjects yet — create one with `abi/uni-new-subject'"))
+      (completing-read "Subject: " subjects nil t)))
+
+  (defun abi/uni--capture-master-file ()
+    "Capture target: the chosen subject's master file."
+    (expand-file-name (concat (abi/uni--read-subject) ".org") abi/uni-master-dir))
+
+  (defun abi/uni--capture-notes-file ()
+    "Capture target: the chosen subject's notes file."
+    (expand-file-name (concat (abi/uni--read-subject) ".org") abi/uni-notes-dir))
+#+end_src
+
+Pull the class timetable from the ICS feed. The URL contains a private token, so it's kept out of this config.
+#+begin_src emacs-lisp
+  (defun abi/uni--ics-unescape (s)
+    "Unescape an RFC 5545 TEXT value S."
+    (replace-regexp-in-string
+     "\\\\\\([\\\\;,nN]\\)"
+     (lambda (m) (let ((c (aref m 1)))
+                   (if (memq c '(?n ?N)) "\n" (char-to-string c))))
+     s))
+
+  (defun abi/uni--ics-field (block name)
+    "Return the value of ICS property NAME in BLOCK, ignoring parameters."
+    (when (string-match
+           (concat "^" (regexp-quote name) "\\(;[^:\n]*\\)?:\\(.*\\)$")
+           block)
+      (abi/uni--ics-unescape (string-trim (match-string 2 block)))))
+
+  (defun abi/uni--ics-datetime (s)
+    "Parse ICS datetime S into a cons of (TIME . HAS-TIME)."
+    (let* ((y  (string-to-number (substring s 0 4)))
+           (mo (string-to-number (substring s 4 6)))
+           (d  (string-to-number (substring s 6 8)))
+           (ht (and (> (length s) 8) (eq (aref s 8) ?T)))
+           (h  (if ht (string-to-number (substring s 9 11)) 0))
+           (mi (if ht (string-to-number (substring s 11 13)) 0)))
+      (cons (encode-time 0 mi h d mo y) ht)))
+
+  (defun abi/uni--org-stamp (start end has-time)
+    "Build an Org timestamp from START and END times.  END may be nil."
+    (if has-time
+        (if (and end
+                 (equal (format-time-string "%Y%m%d" start)
+                        (format-time-string "%Y%m%d" end)))
+            (format "<%s-%s>"
+                    (format-time-string "%Y-%m-%d %a %H:%M" start)
+                    (format-time-string "%H:%M" end))
+          (format "<%s>" (format-time-string "%Y-%m-%d %a %H:%M" start)))
+      (format "<%s>" (format-time-string "%Y-%m-%d %a" start))))
+
+  (defun abi/uni--ics-to-org (ics-file)
+    "Return an Org string mirroring the VEVENTs found in ICS-FILE."
+    (with-temp-buffer
+      (insert-file-contents ics-file)
+      (goto-char (point-min))
+      (while (search-forward "\r" nil t) (replace-match ""))
+      (goto-char (point-min))
+      (while (re-search-forward "\n[ \t]" nil t) (replace-match ""))
+      (let ((events '()))
+        (goto-char (point-min))
+        (while (re-search-forward "^BEGIN:VEVENT$" nil t)
+          (let* ((beg (point))
+                 (end (progn (re-search-forward "^END:VEVENT$" nil t) (point)))
+                 (block (buffer-substring-no-properties beg end))
+                 (summary (abi/uni--ics-field block "SUMMARY"))
+                 (dtstart (abi/uni--ics-field block "DTSTART"))
+                 (dtend   (abi/uni--ics-field block "DTEND"))
+                 (desc    (abi/uni--ics-field block "DESCRIPTION")))
+            (when (and summary dtstart)
+              (push (list summary dtstart dtend desc) events))))
+        (setq events (sort (nreverse events)
+                           (lambda (a b) (string< (nth 1 a) (nth 1 b)))))
+        (concat
+         "#+TITLE: Timetable — classes & events (auto-generated — do not edit)\n"
+         (format "# Last synced: %s\n\n" (format-time-string "%Y-%m-%d %H:%M"))
+         (mapconcat
+          (lambda (ev)
+            (pcase-let* ((`(,summary ,dtstart ,dtend ,desc) ev)
+                         (`(,st . ,ht) (abi/uni--ics-datetime dtstart))
+                         (en (and dtend (car (abi/uni--ics-datetime dtend))))
+                         (tag (if (string-match-p "[0-9]+MAST_"
+                                                  (concat summary " " (or desc "")))
+                                  "class" "event")))
+              (format "* %s :%s:\n%s\n" summary tag (abi/uni--org-stamp st en ht))))
+          events "")))))
+
+  (defun abi/uni--ics-url ()
+    "Read the private ICS feed URL from `abi/uni-ics-url-file'."
+    (if (file-readable-p abi/uni-ics-url-file)
+        (string-trim (with-temp-buffer
+                       (insert-file-contents abi/uni-ics-url-file)
+                       (buffer-string)))
+      (user-error "No ICS URL file at %s" abi/uni-ics-url-file)))
+
+  (defun abi/uni--refresh-callback (status)
+    "Write the timetable from the ICS response in the current buffer.
+STATUS is the plist `url-retrieve' passes to its callback."
+    (let ((response (current-buffer))
+          (tmp (make-temp-file "uni-" nil ".ics")))
+      (unwind-protect
+          (condition-case err
+              (progn
+                (when-let* ((e (plist-get status :error)))
+                  (error "Request failed: %S" e))
+                (unless (and (boundp 'url-http-end-of-headers) url-http-end-of-headers)
+                  (error "No HTTP response"))
+                (let ((coding-system-for-write 'no-conversion))
+                  (write-region (1+ url-http-end-of-headers) (point-max) tmp nil 'silent))
+                (let ((org (abi/uni--ics-to-org tmp)))
+                  (make-directory abi/uni-dir t)
+                  (with-temp-file abi/uni-classes-file (insert org)))
+                (message "University classes synced → %s" abi/uni-classes-file))
+            (error (message "University classes sync failed: %s"
+                            (error-message-string err))))
+        (when (file-exists-p tmp) (delete-file tmp))
+        ;; NOTE(abi): `url' can call back twice on failure; only kill its own buffer.
+        (when (and (buffer-live-p response)
+                   (string-prefix-p " *http" (buffer-name response)))
+          (kill-buffer response)))))
+
+  (defun abi/uni-refresh-classes ()
+    "Fetch the ICS feed asynchronously and regenerate the class timetable Org file."
+    (interactive)
+    (let ((url (abi/uni--ics-url)))
+      (when (called-interactively-p 'interactive)
+        (message "University classes: syncing…"))
+      (url-retrieve url #'abi/uni--refresh-callback nil t t)))
+#+end_src
+
+Combined view of upcoming items, grouped by type.
+#+begin_src emacs-lisp
+  (defun abi/uni-agenda-files ()
+    "Agenda files for the University view, including the class timetable."
+    (append (list abi/uni-program-file abi/uni-classes-file)
+            (when (file-directory-p abi/uni-master-dir)
+              (directory-files abi/uni-master-dir t "\\.org\\'"))))
+
+  (defun abi/uni-agenda ()
+    "Open the grouped University agenda."
+    (interactive)
+    (org-agenda nil "u"))
+
+  (use-package org-super-agenda
+    :after org-agenda
+    :custom
+    (org-super-agenda-show-message nil)
+    :config
+    (org-super-agenda-mode)
+    (with-eval-after-load 'org-agenda
+      (add-to-list
+       'org-agenda-custom-commands
+       '("u" "University"
+         ((agenda ""
+                  ((org-agenda-span 14)
+                   (org-agenda-files (abi/uni-agenda-files))
+                   (org-agenda-overriding-header "University — next 2 weeks")
+                   (org-super-agenda-groups
+                    '((:name "Exams" :tag "exam")
+                      (:name "Assignments" :tag "assignment")
+                      (:name "Classes" :tag "class")
+                      (:name "Events" :tag "event")
+                      (:name "Other" :anything t))))))))))
+#+end_src
+
+Sync the timetable shortly after startup, then once a day.
+#+begin_src emacs-lisp
+  (defun abi/uni--maybe-refresh ()
+    "Refresh classes when the ICS URL file is present, ignoring errors."
+    (when (file-readable-p abi/uni-ics-url-file)
+      (ignore-errors (abi/uni-refresh-classes))))
+
+  (run-with-idle-timer 30 nil #'abi/uni--maybe-refresh)
+  (run-with-timer 86400 86400 #'abi/uni--maybe-refresh)
+#+end_src
+
 ** Dired
 #+begin_src emacs-lisp
   (use-package dired
@@ -1726,33 +2417,120 @@ Better looking =Org Mode=.
     (defun abi/dired-mode-remote-setup ()
       "Disable expensive features for remote dired buffers."
       (when (file-remote-p default-directory)
-        (setq-local dired-hide-details-mode t)
         (setq-local dired-auto-revert-buffer nil)
         (setq-local dired-dwim-target nil)
         (setq-local dired-use-ls-dired 'unspecified)
-        (setq-local dired-listing-switches "-la")
         (font-lock-mode -1)))
+
+    (defun abi/dired--binary-file-p (file)
+      "Return non-nil if FILE looks binary (a NUL byte in its first 8 KB)."
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally file nil 0 8192)
+        (search-forward "\0" nil t)))
+
+    (defun abi/dired-untabify-marked ()
+      "Convert tabs to spaces in marked files, recursing into marked directories.
+  Skips VCS directories, binary files, buffers that want tabs
+  \(`indent-tabs-mode' on, e.g. Makefiles or .editorconfig) and open
+  buffers with unsaved changes.  Closes the buffers it opened."
+      (interactive)
+      (let* ((files
+              (seq-remove
+               #'abi/dired--binary-file-p
+               (mapcan (lambda (f)
+                         (if (file-directory-p f)
+                             (directory-files-recursively
+                              f "" nil
+                              (lambda (dir)
+                                (not (member (file-name-nondirectory dir)
+                                             vc-directory-exclusion-list))))
+                           (list f)))
+                       (dired-get-marked-files))))
+             (changed 0)
+             (skipped 0))
+        (when (yes-or-no-p (format "Untabify %d files? " (length files)))
+          (dolist (file files)
+            (let* ((existing (find-buffer-visiting file))
+                   (buf (or existing (find-file-noselect file))))
+              (with-current-buffer buf
+                (if (or indent-tabs-mode buffer-read-only (buffer-modified-p))
+                    (setq skipped (1+ skipped))
+                  (untabify (point-min) (point-max))
+                  (when (buffer-modified-p)
+                    (save-buffer)
+                    (setq changed (1+ changed)))))
+              (unless existing (kill-buffer buf))))
+          (message "Untabified %d files, skipped %d (tabs wanted, read-only or unsaved)"
+                   changed skipped))))
     :custom
     (dired-auto-revert-buffer t)
     (dired-recursive-copies 'always)
     (dired-recursive-deletes 'always)
     (dired-dwim-target t)
+    (dired-kill-when-opening-new-dired-buffer t)
+    (dired-free-space nil)
+    (dired-create-destination-dirs 'ask)
+    (dired-clean-confirm-killing-deleted-buffers nil)
+    (dired-listing-switches "-alh --group-directories-first -v")
+    (dired-mouse-drag-files t)
+    (dired-vc-rename-file t)
+    (dired-movement-style 'cycle-files)
+    :config
+    ;; Lighter listing for remote directories
+    ;; NOTE(abi): setting this in `dired-mode-hook' is too late.
+    (connection-local-set-profile-variables
+     'abi/dired-remote '((dired-listing-switches . "-la")))
+    (connection-local-set-profiles '(:application tramp) 'abi/dired-remote)
     :hook
     (dired-mode . dired-hide-details-mode)
     (dired-mode . abi/dired-mode-remote-setup)
     :bind (:map dired-mode-map
-  	      ("." . dired-hide-details-mode)
+  	      ("," . dired-hide-details-mode)
+  	      ("(" . dired-clean-directory)
   	      ("a" . dired-create-empty-file)
-  	      ("+" . dired-create-empty-file)
   	      ("A" . dired-create-directory)
   	      ("r" . dired-do-rename)
   	      ("R" . revert-buffer)
   	      ("g" . dired-goto-file)
-  	      ("C" . dired-do-compress-to)
-  	      ("M-<up>" . dired-up-directory)
-  	      ("M-<left>" . dired-prev-dirline)
-  	      ("M-<right>" . dired-next-dirline)
+  	      ("C" . dired-do-copy)
+  	      ("z" . dired-do-compress-to)
+  	      ("|" . dired-do-find-regexp)
+  	      ("K" . dired-up-directory)
+  	      ;; Let `dired-movement-style' apply to meow's motions
+  	      ([remap meow-next] . dired-next-line)
+  	      ([remap meow-prev] . dired-previous-line)
   	      ("<mouse-2>" . dired-mouse-find-file)))
+#+end_src
+
+Toggle hiding dotfiles.
+#+begin_src emacs-lisp
+  (use-package dired-x
+    :ensure nil
+    :after dired
+    :bind (:map dired-mode-map
+  	      ("." . dired-omit-mode))
+    :custom
+    (dired-omit-verbose nil)
+    :config
+    (setq dired-omit-files (concat dired-omit-files "\\|\\`\\.")))
+#+end_src
+
+Edit the listing as text to rename files, change permissions or create directories.
+#+begin_src emacs-lisp
+  (use-package wdired
+    :ensure nil
+    :after dired
+    :custom
+    (wdired-allow-to-change-permissions t)
+    (wdired-create-parent-directories t))
+#+end_src
+
+Colorize the details columns.
+#+begin_src emacs-lisp
+  (use-package diredfl
+    :after dired
+    :hook (dired-mode . diredfl-mode))
 #+end_src
 
 Useful additions/extensions from =dired-hacks.=
@@ -1763,6 +2541,52 @@ Useful additions/extensions from =dired-hacks.=
   	     :host github
   	     :repo "Fuco1/dired-hacks"
   	     :files ("dired-subtree.el" "dired-subtree-pkg.el"))
+    :preface
+    ;; NOTE(abi): auto-revert only watches the buffer's own directory, so check the
+    ;;            expanded subtrees for changes too.
+    (defun abi/dired-subtree--mtime (ov)
+      "Return the modification time of the directory shown by subtree OV."
+      (file-attribute-modification-time
+       (file-attributes (overlay-get ov 'dired-subtree-name))))
+
+    (defun abi/dired-subtree-stamp ()
+      "Record the modification time of each expanded subtree lacking one."
+      (dolist (ov dired-subtree-overlays)
+        (unless (overlay-get ov 'abi/mtime)
+          (overlay-put ov 'abi/mtime (abi/dired-subtree--mtime ov)))))
+
+    (defun abi/dired-subtree-stale-p ()
+      "Return non-nil if a directory shown in an expanded subtree changed."
+      (and (not (file-remote-p default-directory))
+           (seq-some (lambda (ov)
+                       (when-let* ((old (overlay-get ov 'abi/mtime)))
+                         (not (equal old (abi/dired-subtree--mtime ov)))))
+                     (bound-and-true-p dired-subtree-overlays))))
+
+    (defun abi/dired-buffer-stale-p (&optional noconfirm)
+      "Like `dired-buffer-stale-p', but also notice changes inside subtrees.
+  NOCONFIRM is passed to `dired-buffer-stale-p'."
+      (or (dired-buffer-stale-p noconfirm)
+          (abi/dired-subtree-stale-p)))
+
+    ;; Refresh right after our own commands, instead of waiting for the next poll
+    (defun abi/dired-subtree-refresh-if-stale ()
+      "Revert the current Dired buffer now if an expanded subtree changed."
+      (with-demoted-errors "dired-subtree refresh: %S"
+        (when (abi/dired-subtree-stale-p)
+          (revert-buffer nil t))))
+
+    (defun abi/dired-subtree-watch ()
+      "Make Dired notice changes inside expanded subtrees."
+      (setq-local buffer-stale-function #'abi/dired-buffer-stale-p)
+      (add-hook 'post-command-hook #'abi/dired-subtree-refresh-if-stale nil t))
+    :hook
+    (dired-mode . abi/dired-subtree-watch)
+    (dired-subtree-after-insert . abi/dired-subtree-stamp)
+    ;; Expanding a subtree doesn't draw its icons
+    (dired-subtree-after-insert . abi/dired-refresh-icons)
+    :custom
+    (dired-subtree-use-backgrounds nil)
     :bind (:map dired-mode-map
   	      ("<tab>" . dired-subtree-toggle)
   	      ("<backtab>" . dired-subtree-cycle)))
@@ -1782,6 +2606,33 @@ Ranger-style clipboard support: mark files, copy or cut them to a ring, then pas
   	      ("p" . dired-ranger-paste)))
 #+end_src
 
+Collapse chains of single-child directories into one line.
+#+begin_src emacs-lisp
+  (use-package dired-collapse
+    :after dired
+    :ensure (dired-collapse
+  	     :host github
+  	     :repo "Fuco1/dired-hacks"
+  	     :files ("dired-collapse.el" "dired-collapse-pkg.el"))
+    :bind (:map dired-mode-map
+  	      ("_" . dired-collapse-mode))
+    :config
+    ;; Redraw the icons lost when collapsing
+    (with-eval-after-load 'nerd-icons-dired
+      (advice-add 'dired-collapse :after #'abi/dired-refresh-icons)
+      (add-hook 'dired-collapse-mode-hook #'abi/dired-refresh-icons)))
+#+end_src
+
+Preview the file at point in a side window while moving through the listing.
+#+begin_src emacs-lisp
+  (use-package dired-preview
+    :after dired
+    :bind (:map dired-mode-map
+  	      ("P" . dired-preview-mode))
+    :custom
+    (dired-preview-delay 0.1))
+#+end_src
+
 ** Shells & Terminal Emulators
 *** Shells
 **** Comint
@@ -1793,7 +2644,10 @@ Ranger-style clipboard support: mark files, copy or cut them to a ring, then pas
     :bind
     (:map comint-mode-map
   	("C-l" . abi/comint-clear-scrollback-buffer)
-  	("M-n" . abi/focus-window))
+  	("M-n" . abi/focus-window)
+  	;; Input history
+  	("C-p" . comint-previous-input)
+  	("C-n" . comint-next-input))
     :preface
     (defun abi/comint-make-output-read-only (output)
       "Make comint output read-only."
@@ -1811,6 +2665,7 @@ Ranger-style clipboard support: mark files, copy or cut them to a ring, then pas
       (let ((comint-buffer-maximum-size 0))
         (comint-truncate-buffer)))
     :custom
+    (comint-scroll-to-bottom-on-input t)
     (comint-scroll-show-maximum-output nil)
     (comint-highlight-input nil)
     (comint-input-ignoredups t)
@@ -1864,7 +2719,7 @@ Ranger-style clipboard support: mark files, copy or cut them to a ring, then pas
     (shell-mode . abi/shell-cleanup-on-exit)
     (shell-mode . abi/shell-maybe-disable-font-lock)
     :bind
-    ("C-c s s" . abi/shell)
+    ("C-c o s" . abi/shell)
     :config
     ;; Default to PowerShell 7 on Windows, falling back to the
     ;; bundled Windows PowerShell when it isn't available
@@ -1882,7 +2737,7 @@ Ranger-style clipboard support: mark files, copy or cut them to a ring, then pas
 #+begin_src emacs-lisp
   (use-package eshell
     :ensure nil
-    :bind ("C-c s e" . eshell)
+    :bind ("C-c o e" . eshell)
     :preface
     (defun abi/eshell-comint-clear-buffer ()
       "Clear the `eshell' buffer while preserving typed input."
@@ -1939,6 +2794,7 @@ Ranger-style clipboard support: mark files, copy or cut them to a ring, then pas
     (eshell-hist-ignoredups 'erase)
     (eshell-scroll-to-bottom-on-input 'this)
     (eshell-scroll-to-bottom-on-output 'this)
+    (eshell-destroy-buffer-when-process-dies t)
     :config
     (esh-section esh-login-user
          	       nil
@@ -1970,10 +2826,56 @@ Ranger-style clipboard support: mark files, copy or cut them to a ring, then pas
     ;; NOTE(abi): `M-n' lives in `eshell-hist-mode-map', a minor-mode map
     ;;            that outranks the buffer-local map, so we rebind this there.
     (with-eval-after-load 'em-hist
-      (keymap-set eshell-hist-mode-map "M-n" #'abi/focus-window))
+      (keymap-set eshell-hist-mode-map "M-n" #'abi/focus-window)
+      ;; Input history
+      (keymap-set eshell-hist-mode-map "C-p" #'eshell-previous-input)
+      (keymap-set eshell-hist-mode-map "C-n" #'eshell-next-input))
     :hook
     (eshell-mode . (lambda (&rest _)
                      (local-set-key (kbd "C-l") 'abi/eshell-comint-clear-buffer))))
+#+end_src
+
+Share the shell aliases with =eshell=. They're re-read every time it starts, so the shell file stays the single source of truth.
+#+begin_src emacs-lisp
+  (defvar abi/shell-aliases-file (expand-file-name "~/.config/shell/aliases")
+    "Shell aliases file shared with `eshell'.")
+
+  (defvar abi/eshell-skipped-shell-aliases
+    '("zf"    ; zoxide's interactive picker, a zsh function
+      "r"     ; re-sources ~/.zshrc / ~/.bashrc
+      "emt")  ; terminal emacsclient, pointless inside Emacs
+    "Shell aliases not brought into `eshell'.")
+
+  (defun abi/shell-aliases ()
+    "Return the aliases in `abi/shell-aliases-file' as (NAME DEFINITION) pairs."
+    (when (file-readable-p abi/shell-aliases-file)
+      (with-temp-buffer
+        (insert-file-contents abi/shell-aliases-file)
+        (let (aliases)
+          (while (re-search-forward
+                  "^alias[ \t]+\\(?:--[ \t]+\\)?\\([^=[:space:]]+\\)='\\([^']*\\)'" nil t)
+            (push (list (match-string 1) (match-string 2)) aliases))
+          (nreverse aliases)))))
+
+  (defun abi/eshell-sync-shell-aliases ()
+    "Add the shell aliases to `eshell-command-aliases-list', replacing stale ones."
+    (pcase-dolist (`(,name ,definition) (abi/shell-aliases))
+      (unless (member name abi/eshell-skipped-shell-aliases)
+        (setq eshell-command-aliases-list
+              (cons (list name (concat definition " $*"))
+                    (assoc-delete-all name eshell-command-aliases-list))))))
+
+  (defun eshell/mkcd (dir)
+    "Make DIR (with parents) and change into it, like the shell's `mkcd'."
+    (make-directory dir t)
+    (eshell/cd dir))
+
+  (with-eval-after-load 'em-alias
+    (add-hook 'eshell-mode-hook #'abi/eshell-sync-shell-aliases))
+
+  (with-eval-after-load 'em-term
+    (dolist (cmd '("lazygit" "lazyjournal" "lazydocker" "lazyssh" "systemctl-tui"))
+      (add-to-list 'eshell-visual-commands cmd)))
 #+end_src
 
 Fish-like autosuggestions based on history.
@@ -1988,9 +2890,8 @@ Accept a suggestion with =<right>= / =C-f= (whole) or =M-<right> =/ =M-f= (one w
 =Ghostel= embeds =libghostty= (the VT engine behind the Ghostty terminal) through a native module, which makes it noticeably faster than =eat= or =vterm=. On the first launch it offers to download a prebuilt native module.
 #+begin_src emacs-lisp
   (use-package ghostel
-    :bind (("C-c s t" . ghostel)
-           ("C-c s p" . ghostel-project)
-           ("C-c s o" . ghostel-other)
+    :bind (("C-c o t" . ghostel)
+           ("C-c o p" . ghostel-project)
            :map ghostel-readonly-mode-map
            ("h" . backward-char)
            ("j" . next-line)
@@ -2006,10 +2907,20 @@ Accept a suggestion with =<right>= / =C-f= (whole) or =M-<right> =/ =M-f= (one w
            :map ghostel-semi-char-mode-map
            ("C-S-v" . ghostel-paste)
            ("M-n" . abi/focus-window))
+    :hook (eshell-load . ghostel-eshell-visual-command-mode)
     :config
     (setopt ghostel-keymap-exceptions
-            (seq-uniq (append ghostel-keymap-exceptions '("M-u" "M-d"))
-                      #'string=)))
+            (seq-uniq (append ghostel-keymap-exceptions '("M-u" "M-d" "M-'"))
+                      #'string=))
+
+    ;; NOTE(abi): lazygit has its own scrolling, so let it have these keys.
+    (dolist (key '("M-u" "M-d"))
+      (keymap-set ghostel-semi-char-mode-map key
+                  '(menu-item "" ghostel--send-event
+                    :filter (lambda (cmd)
+                              (when (equal (cadr (assq 'command ghostel-identity))
+                                           "lazygit")
+                                cmd))))))
 #+end_src
 
 **** Eat
@@ -2024,8 +2935,8 @@ Accept a suggestion with =<right>= / =C-f= (whole) or =M-<right> =/ =M-f= (one w
   		     ("terminfo/65" "terminfo/65/*")
   		     ("integration" "integration/*")
   		     (:exclude ".dir-locals.el" "*-tests.el")))
-    :bind (("C-c s T" . eat)
-           ("C-c s P" . eat-project)
+    :bind (("C-c o T" . eat)
+           ("C-c o P" . eat-project)
            :map eat-semi-char-mode-map
            ("M-n" . abi/focus-window))
     :custom
@@ -2033,7 +2944,7 @@ Accept a suggestion with =<right>= / =C-f= (whole) or =M-<right> =/ =M-f= (one w
     :config
     (setopt eat-semi-char-non-bound-keys
             (seq-uniq (append eat-semi-char-non-bound-keys
-                              '([?\e ?u] [?\e ?d])))))
+                              '([?\e ?u] [?\e ?d] [?\e ?'])))))
 #+end_src
 
 *** Keep =meow= out of terminal-emulator buffers
@@ -2073,8 +2984,7 @@ Real terminal emulators need raw keys, which TUIs depend on. A modal layer inevi
 #+begin_src emacs-lisp
   (use-package embark
     :bind
-    (("C-." . embark-act)
-     ("C-h b" . embark-bindings))
+    ("C-." . embark-act)
     :hook
     (after-load-theme . abi/set-embark-target-face)
     :preface
@@ -2097,6 +3007,11 @@ Real terminal emulators need raw keys, which TUIs depend on. A modal layer inevi
             (append (mapcar #'symbol-function priority-finders)
                     (cl-remove-if (lambda (x) (memq x priority-finders))
   				embark-target-finders))))
+
+    (keymap-set embark-symbol-map "h" #'helpful-symbol)
+    (keymap-set embark-become-help-map "f" #'helpful-callable)
+    (keymap-set embark-become-help-map "v" #'helpful-variable)
+    (keymap-set embark-become-help-map "s" #'helpful-symbol)
 
     (add-to-list 'display-buffer-alist
                  '("\\*Embark Actions\\*"
@@ -2126,37 +3041,118 @@ Real terminal emulators need raw keys, which TUIs depend on. A modal layer inevi
     (embark-collect-mode . consult-preview-at-point-mode))
 #+end_src
 
+Discard changes when editing =grep= results.
+#+begin_src emacs-lisp
+  (use-package grep
+    :ensure nil
+    :preface
+    (defun abi/grep-edit-discard ()
+      "Undo all changes in grep-edit mode, staying in edit mode."
+      (interactive)
+      (let ((inhibit-message t))
+        (while (buffer-modified-p)
+          (undo 1))))
+
+    (defun abi/grep-edit-abort ()
+      "Undo all changes in grep-edit mode and exit."
+      (interactive)
+      (abi/grep-edit-discard)
+      (grep-edit-save-changes))
+    :bind (:map grep-edit-mode-map
+                ("C-c C-u" . abi/grep-edit-discard)
+                ("C-c C-k" . abi/grep-edit-abort)))
+#+end_src
+
 ** Undo system
-Straight-forward, linear undo/redo & increased storage limits.
+Straight-forward, linear undo/redo & moderately increased storage limits.
 #+begin_src emacs-lisp
   (use-package undo-fu
     :custom
-    (undo-limit 67108864)
-    (undo-strong-limit 100663296)
-    (undo-outer-limit 1006632960)
+    (undo-limit 524288)          ; 512kb (default is 160kb)
+    (undo-strong-limit 4194304)  ; 4mb   (default is 240kb)
+    (undo-outer-limit 75497472)  ; 72mb  (default is 24mb)
     :bind (("C-z" . undo-fu-only-undo)
   	 ("C-r" . undo-fu-only-redo)))
+#+end_src
+
+Persist undo history across sessions.
+#+begin_src emacs-lisp
+  (use-package undo-fu-session
+    :after undo-fu
+    :custom
+    (undo-fu-session-compression (if (executable-find "zstd") 'zst 'gz))
+    (undo-fu-session-file-limit 200)
+    :config
+    (undo-fu-session-global-mode))
+#+end_src
+
+Visualize and navigate the undo history as a tree.
+#+begin_src emacs-lisp
+  (use-package vundo
+    :bind (("C-c U" . vundo)
+           :map vundo-mode-map
+           ("h" . vundo-backward)
+           ("l" . vundo-forward)
+           ("H" . vundo-goto-last-saved)
+           ("L" . vundo-goto-next-saved)
+           ;; Override meow's motions
+           ([remap meow-next] . vundo-next)
+           ([remap meow-prev] . vundo-previous))
+    :custom
+    (vundo-compact-display t)
+    :custom-face
+    (vundo-highlight ((t (:inherit (warning vundo-node) :weight bold))))
+    (vundo-saved ((t (:inherit (success vundo-node)))))
+    (vundo-stem ((t (:inherit (shadow vundo-default)))))
+    :config
+    ;; Only defined once `vundo' has loaded
+    (setq vundo-glyph-alist vundo-unicode-symbols)
+
+    ;; `vundo' hides the cursor, but meow brings it back
+    (with-eval-after-load 'meow
+      (add-to-list 'meow-update-cursor-functions-alist
+                   '((lambda () (derived-mode-p 'vundo-mode)) . ignore))))
 #+end_src
 
 * Quality of Life
 ** Discoverability
 *** Better help buffers
 =Helpful= provides more contextual information than the built-in =*Help*= buffers, while trying to show code snippets, symbols, keymaps and prettyfing things along the way.
+
+Enhanced help menu; =C-h= keeps the built-in commands.
 #+begin_src emacs-lisp
+  (defvar abi/help-map
+    ;; NOTE(abi): skip `help-map's control keys, since meow's keypad tries them first.
+    (let ((map (make-sparse-keymap)))
+      (map-keymap (lambda (key def)
+                    (unless (memq 'control (event-modifiers key))
+                      (define-key map (vector key) def)))
+                  help-map)
+      map)
+    "Help commands: `helpful' and friends on top of the built-in `help-map'.")
+  (keymap-set abi/help-map "b" #'embark-bindings)
+  (keymap-set abi/help-map "M" #'which-key-show-major-mode)
+  (keymap-set abi/help-map "T" #'which-key-show-top-level)
+  (keymap-set mode-specific-map "h" abi/help-map)
+
   (use-package helpful
     :bind
-    ("C-h f" . helpful-callable)        ;; Functions & macros
-    ("C-h F" . helpful-function)        ;; Only functions
-    ("C-h x" . helpful-command)         ;; Only interactive functions
-    ("C-h v" . helpful-variable)
-    ("C-h k" . helpful-key)
-    ("C-h '" . helpful-at-point))
-#+end_src
-
-Display help buffers in the active window, don't create a new one.
-#+begin_src emacs-lisp
-  (add-to-list 'display-buffer-alist
-               '("*Help*" display-buffer-same-window))
+    (:map abi/help-map
+          ("f" . helpful-callable)  ;; Functions & macros
+          ("v" . helpful-variable)
+          ("x" . helpful-command)   ;; Only interactive functions
+          ("k" . helpful-key)
+          ("o" . helpful-symbol)
+          ("F" . helpful-function)  ;; Only functions
+          ("'" . helpful-at-point))
+    :config
+    ;; Highlight values like the built-in help does
+    (define-advice helpful--format-value (:around (fn sym value) highlight)
+      (if (or (stringp value)
+              (keymapp value)
+              (helpful--hook-p sym value))
+          (funcall fn sym value)
+        (helpful--syntax-highlight (helpful--pretty-print value)))))
 #+end_src
 
 *** Keymap cheat sheets
@@ -2168,69 +3164,75 @@ Display help buffers in the active window, don't create a new one.
     (which-key-show-early-on-C-h t)
     (which-key-idle-delay 0.25)
     (which-key-idle-secondary-delay 0.02)
-    (which-key-side-window-max-height 0.4)
+    (which-key-side-window-max-height 0.75)
+    ;; NOTE(abi): line-count sizing ignores the window divider, clipping the last row.
+    (which-key-allow-imprecise-window-fit nil)
     :config
     (which-key-mode t)
 
     ;; NOTE(abi): zero `line-spacing' so which-key's line-count sizing doesn't clip rows.
     (add-hook 'which-key-init-buffer-hook (lambda () (setq line-spacing nil)))
 
-    (defvar-keymap abi/bindings-map
-      :doc "Keybinding discovery menus."
-      "m" #'which-key-show-major-mode   ; current major mode keys
-      "t" #'which-key-show-top-level)   ; top-level / leader keys
-    (keymap-set mode-specific-map "k" abi/bindings-map)
+    (which-key-add-keymap-based-replacements abi/help-map
+      "M" "major-mode keys"
+      "T" "top-level keys")
 
     (with-eval-after-load 'meow
+      (meow--which-key-describe-keymap)
       (which-key-add-keymap-based-replacements meow-normal-state-keymap
+        "d" '("delete" . abi/meow-delete-map)
         "g" '("goto" . abi/meow-go-map)
-        "/" '("search" . abi/meow-search-map)))
+        "z" '("fold/recenter" . abi/meow-z-map))
+      (which-key-add-keymap-based-replacements meow-motion-state-keymap
+        "g" '("goto" . abi/meow-go-map)))
 
     ;; Label the `C-c' prefixes
     (which-key-add-keymap-based-replacements mode-specific-map
+      "h" "help"
       "f" "files"
       "b" "buffers"
-      "c" "config"
       "w" "windows"
-      "TAB" "workspaces"
+      "q" "quit/session"
       "p" "project"
-      "k" "keybindings"
-      "k m" "major-mode"
-      "k t" "top-level"
-      "v" "git"
+      "v" "version control"
       "v v" "magit"
-      "v l" "link"
       "l" "lsp"
-      "l p" "peek"
-      "l h" "hierarchy"
-      "l w" "workspace"
-      "e" "errors"
-      "s" "shells"
-      "S" "sessions"
-      "B" "build/cmake"
-      "o" "org"
-      "n" "notes/news"
+      "d" "diagnostics"
+      "e" "eval"
+      "s" "search/replace"
+      "i" "insert"
+      "o" "open"
+      "n" "notes/agenda"
       "a" "avy"
       "a c" "char"
       "a l" "line"
-      "a r" "region"
-      "r" "region/expand"
+      "r" "region"
       "t" "toggles"
       "t a" "compile-auto-close"
       "t m" "minimap"
-      "t n" "display-line-numbers"
-      "t r" "display-line-numbers-type"
+      "t N" "display-line-numbers"
+      "t n" "narrow"
       "t t" "treemacs"
       "t j" "jinx"
       "t i" "indent-bars"
-      "t e" "flycheck"
+      "t d" "flycheck"
       "t o" "flyover"
       "t h" "hl-line"
-      "t g" "gif-recording"
+      "t R" "read-only"
+      "t p" "prettify-symbols"
+      "t F" "fullscreen"
+      "t g" "golden-ratio"
       "t v" "visual-line"
       "t l" "truncate-lines"
-      "t c" "colors"
-      "t b" "blamer"))
+      "t c" "column-indicator"
+      "t C" "colors"
+      "t b" "blamer"
+      "v l" "lazygit"
+      "v L" "link"
+      "a r" "region"
+      "l p" "peek"
+      "l h" "hierarchy"
+      "l w" "workspace"))
 #+end_src
 
 *** Documentation hints in the echo area
@@ -2250,26 +3252,45 @@ With =bufferlo= we can give every =tab-bar= tab its own local buffer list, turni
     :preface
     (defun abi/open-project-in-workspace ()
       "Open a projectile project in its own named workspace.
-    If a workspace named after the project already exists, just switch to it;
-    otherwise create it and run the projectile switch action there."
+    Switch to the project's tab if it is open; otherwise restore it from its
+    bufferlo tab bookmark; otherwise create the tab and bookmark it."
       (interactive)
       (let* ((project (projectile-completing-read
                        "Open project in workspace: "
                        (projectile-relevant-known-projects)))
              (name    (file-name-nondirectory (directory-file-name project)))
-             (exists  (member name (mapcar (lambda (tab) (alist-get 'name tab))
-                                           (tab-bar-tabs)))))
-        (tab-bar-switch-to-tab name)
-        (unless exists
-          (projectile-switch-project-by-name project))))
+             (open    (member name (mapcar (lambda (tab) (alist-get 'name tab))
+                                           (tab-bar-tabs))))
+             ;; NOTE(abi): internal function; there is no public equivalent.
+             (saved   (member name (bufferlo--bookmark-get-names
+                                    #'bufferlo--bookmark-tab-handler))))
+        (cond
+         (open  (tab-bar-switch-to-tab name))
+         (saved (tab-bar-new-tab)
+                (bufferlo-bookmark-tab-load name))
+         (t     (tab-bar-switch-to-tab name)      ; creates a tab named NAME
+                (projectile-switch-project-by-name project)
+                (bufferlo-bookmark-tab-save name nil t)))))
     :custom
     (bufferlo-prefer-local-buffers 'tabs)
+
+    ;; Save on tab close & exit (the periodic timer is replaced below)
+    (bufferlo-bookmark-tab-save-on-close 'when-bookmarked)
+    (bufferlo-bookmarks-auto-save-interval 0)
+    (bufferlo-bookmarks-save-at-emacs-exit 'all)
+
+    ;; Jump to projects that are already open
+    (bufferlo-bookmark-tab-duplicate-policy 'raise)
 
     ;; Frame/instance-level buffers belong to *every* workspace
     (bufferlo-include-buffer-filters
      '("\\*scratch\\*"
        "\\*Messages\\*"
        "\\*Warnings\\*"))
+
+    ;; NOTE(abi): saving internal buffers (e.g. treemacs) can fail, which prevents
+    ;;            their tab from closing.
+    (bufferlo-bookmark-buffers-exclude-filters '("\\` "))
     :config
     (bufferlo-mode 1)
 
@@ -2285,6 +3306,26 @@ silently disables per-tab buffer isolation."
         (setq bufferlo--tab-include-exclude-buffers-inhibit nil)))
 
     (advice-add 'make-frame :around #'abi/bufferlo-unstick-inhibit)
+
+    (defun abi/bufferlo-save-tabs-on-frame-delete (frame)
+      "Save FRAME's bookmarked tabs before FRAME is deleted.
+bufferlo only saves *frame* bookmarks on frame deletion, so closing an
+emacsclient frame would silently drop every change made to its project
+tabs since the last autosave."
+      (when (and (frame-live-p frame) (not (frame-parent frame)))
+        ;; NOTE(abi): internal functions; there is no public equivalent.
+        (when-let* ((abms (bufferlo--active-bookmarks (list frame))))
+          (bufferlo--bookmarks-save (mapcar #'car abms) abms t))))
+
+    (add-hook 'delete-frame-functions #'abi/bufferlo-save-tabs-on-frame-delete)
+
+    ;; Save active bookmarks on idle
+    ;; NOTE(abi): bufferlo's own timer fires mid-typing and switches through every tab.
+    (run-with-idle-timer 30 t (lambda ()
+                                ;; Don't log it
+                                (let ((inhibit-message t)
+                                      (message-log-max nil))
+                                  (bufferlo-bookmarks-save))))
 
     (defvar-keymap abi/workspace-map
       :doc "Workspace (tab + bufferlo) commands."
@@ -2308,7 +3349,8 @@ silently disables per-tab buffer isolation."
     (dotimes (i 9)
       (let ((n (1+ i)))
         (keymap-set abi/workspace-map (number-to-string n)
-                    (lambda () (interactive) (tab-bar-select-tab n)))))
+                    (cons (format "workspace %d" n)
+                          (lambda () (interactive) (tab-bar-select-tab n))))))
 
     ;; Flip back to the previously selected workspace
     (keymap-set abi/workspace-map "TAB" #'tab-bar-switch-to-recent-tab)
@@ -2317,7 +3359,7 @@ silently disables per-tab buffer isolation."
     (keymap-set abi/workspace-map ">"   #'tab-bar-move-tab)
     (keymap-set abi/workspace-map "<"   #'tab-bar-move-tab-backward)
 
-    (keymap-set mode-specific-map "TAB" abi/workspace-map))
+    (keymap-set mode-specific-map "TAB" (cons "workspaces" abi/workspace-map)))
 #+end_src
 
 Make =consult-buffer= respect the current workspace: local buffers by default, everything else tucked behind a hidden source (narrow with =o=).
@@ -2361,24 +3403,7 @@ Make =consult-buffer= respect the current workspace: local buffers by default, e
 #+end_src
 
 *** Session persistence
-Automatically save and restore your work across sessions. This includes open buffers, window layouts, major modes, and the =tab-bar= workspaces themselves.
-#+begin_src emacs-lisp
-  (use-package easysession
-    :custom
-    (easysession-save-interval  (* 5 60))
-    :init
-    (easysession-setup)
-    :config
-    (defvar-keymap abi/session-map
-      :doc "Named session (easysession) commands."
-      "s" #'easysession-switch-to
-      "S" #'easysession-save-as
-      "l" #'easysession-load
-      "w" #'easysession-save
-      "r" #'easysession-rename
-      "k" #'easysession-delete)
-    (keymap-set mode-specific-map "S" abi/session-map))
-#+end_src
+Workspaces are persisted per project with =bufferlo=. They're only restored on demand, so other projects (and their LSP servers) stay unloaded.
 
 Preserve the contents of scratch buffers across sessions as well.
 #+begin_src emacs-lisp
@@ -2391,46 +3416,30 @@ Preserve the contents of scratch buffers across sessions as well.
 #+begin_src emacs-lisp
   (use-package golden-ratio
     :defer t
+    :bind ("C-c t g" . golden-ratio-mode)
+    :hook (elpaca-after-init . golden-ratio-mode)
+    :preface
+    (defun abi/golden-ratio-fixed-window-p (window)
+      "Return non-nil if WINDOW should keep its own size."
+      (let ((buffer (window-buffer window)))
+        (or (and (fboundp 'popper-popup-p) (popper-popup-p buffer))
+            (window-parameter window 'dired-preview-window)
+            (with-current-buffer buffer
+              (derived-mode-p 'vundo-mode 'xref--xref-buffer-mode 'xref-edit-mode))
+            (member (buffer-name buffer) '(" *which-key*" " *MINIMAP*")))))
+
+    (defun abi/golden-ratio-inhibit-p ()
+      "Return non-nil if any visible window should keep its own size."
+      (seq-some #'abi/golden-ratio-fixed-window-p (window-list)))
     :custom
-    (golden-ratio-exclude-buffer-names '("*MINIMAP*"))
-    :hook
-    (elpaca-after-init . golden-ratio-mode)
-    :config
-    ;; Exclude `popper' popups, don't override `popper-window-height'
-    (with-eval-after-load "popper"
-      (add-to-list 'golden-ratio-inhibit-functions
-   		 (lambda ()
-                     (seq-some (lambda (win)
-                                 (popper-popup-p (window-buffer win)))
-                               (window-list)))))
-
-    ;; Exclude `which-key' buffer window
-    (with-eval-after-load "which-key"
-      (add-to-list 'golden-ratio-inhibit-functions
-   		 (lambda ()
-                     (and which-key--buffer
-   			(window-live-p (get-buffer-window which-key--buffer))))))
-
-    ;; Exclude `minimap' buffer window
-    (with-eval-after-load "minimap"
-      (add-to-list 'golden-ratio-inhibit-functions
-   		 (lambda ()
-                     (and minimap-buffer-name
-   			(window-live-p (get-buffer-window
-  					minimap-buffer-name))))))
-
-    (add-to-list 'golden-ratio-exclude-buffer-names "*Org todo*"))
+    (golden-ratio-exclude-buffer-names '("*Org todo*"))
+    (golden-ratio-inhibit-functions '(abi/golden-ratio-inhibit-p)))
 #+end_src
 
 ** Editing & navigation
-*** TODO Snippets & templates
-=yasnippet= is kept around because =lsp-mode= relies on it to expand server-provided snippets (=lsp-enable-snippet=). It stays scoped to LSP buffers only.
-#+begin_src emacs-lisp
-  (use-package yasnippet
-    :hook (lsp-mode . yas-minor-mode))
-#+end_src
-
-For my own templates I use =tempel=. It is lightweight, no separate template DSL (plain Lisp), and it plugs into =completion-at-point= - so templates surface through the active completion UI. Type the trigger prefix =<= followed by a template name, or use the keybindings below. Templates live in =templates.eld=.
+*** Snippets & templates
+**** Tempel
+Lightweight template engine. Templates are plain Lisp and show up as regular completions.
 #+begin_src emacs-lisp
   (use-package tempel
     :preface
@@ -2443,9 +3452,14 @@ For my own templates I use =tempel=. It is lightweight, no separate template DSL
 
     (defun abi/tempel-setup-capf ()
       "Expose tempel templates through `completion-at-point'."
-      (setq-local completion-at-point-functions
-                  (cons #'tempel-complete completion-at-point-functions)))
+      (add-hook 'completion-at-point-functions #'tempel-complete -1 'local))
+
+    (defun abi/tempel-enter-insert-state (&rest _)
+      "Switch from meow's normal to insert state after inserting a template."
+      (when (bound-and-true-p meow-normal-mode)
+        (meow--switch-state 'insert)))
     :bind (("M-*" . tempel-insert)
+           ("C-c i s" . tempel-insert)
     	 :map tempel-map
   	 ("<tab>" . tempel-next)
   	 ("<backtab>" . tempel-previous)
@@ -2453,7 +3467,16 @@ For my own templates I use =tempel=. It is lightweight, no separate template DSL
     :custom
     (tempel-trigger-prefix "<")
     (tempel-path (expand-file-name "templates.eld" user-emacs-directory))
+    :config
+    (advice-add 'tempel-insert :after #'abi/tempel-enter-insert-state)
     :hook ((text-mode conf-mode prog-mode) . abi/tempel-setup-capf))
+#+end_src
+
+**** Yasnippet
+=lsp-mode= needs it to expand server-provided snippets.
+#+begin_src emacs-lisp
+  (use-package yasnippet
+    :hook (lsp-mode . yas-minor-mode))
 #+end_src
 
 *** Whitespace
@@ -2463,31 +3486,79 @@ Let Emacs do the heavy lifting and clean up whitespace in programming/configurat
     :ensure (ws-butler
   	     :branch "elpa/ws-butler"
   	     :repo "https://https.git.savannah.gnu.org/git/elpa/nongnu.git")
-    :hook ((prog-mode conf-mode). ws-butler-mode)
     :custom
-    (ws-butler-keep-whitespace-before-point nil))
+    (ws-butler-keep-whitespace-before-point nil)
+    :config
+    (add-to-list 'ws-butler-global-exempt-modes 'markdown-ts-mode)
+    (ws-butler-global-mode 1))
 #+end_src
 
 Sometimes it can be useful to see whitespace indicators.
 #+begin_src emacs-lisp
   (use-package whitespace
     :ensure nil
+    :bind ("C-c t w" . whitespace-mode)
     :config
     (delete 'newline-mark whitespace-style)
-    (delete 'lines whitespace-style)
-    ;; NOTE(abi): `bind-key*' to override any minor mode that also binds this key.
-    (bind-key* (kbd "C-c t w") #'(lambda (&rest _)
-  				 (interactive)
-  				 (whitespace-mode 'toggle))))
+    (delete 'lines whitespace-style))
 #+end_src
 
 *** Moving lines/regions around
 #+begin_src emacs-lisp
   (use-package drag-stuff
-    :bind (("M-S-k" . drag-stuff-up)
-  	 ("M-S-j" . drag-stuff-down))
     :config
-    (drag-stuff-global-mode 1))
+    (defvar-keymap drag-stuff-repeat-map
+      :repeat t
+      "k" #'drag-stuff-up
+      "j" #'drag-stuff-down)
+    (drag-stuff-global-mode 1)
+    :bind (("C-c k" . drag-stuff-up)
+  	 ("C-c j" . drag-stuff-down)))
+#+end_src
+
+*** String inflection
+Cycle a symbol at point through =snake_case=, =UPPER_CASE=, =camelCase=, and =PascalCase=.
+#+begin_src emacs-lisp
+  (use-package string-inflection
+    :bind ("C-c r i" . string-inflection-all-cycle))
+#+end_src
+
+*** Iedit
+Edit all occurrences of a symbol in the buffer simultaneously.
+#+begin_src emacs-lisp
+  (use-package iedit
+    :after meow
+    :preface
+    (defun abi/iedit-escape ()
+      "Cancel the selection if there is one, else quit iedit."
+      (interactive)
+      (if (region-active-p)
+          (meow-cancel-selection)
+        (iedit--quit)))
+    :custom
+    (iedit-toggle-key-default nil)
+    :bind
+    (:map abi/meow-search-map
+          ("e" . iedit-mode)
+          ("E" . iedit-mode-toggle-on-function)
+          :map iedit-mode-keymap
+          ([remap keyboard-quit] . iedit--quit)
+          ([remap meow-cancel-selection] . abi/iedit-escape)))
+#+end_src
+
+*** Xref
+Close the results list once a project-wide rename is done.
+#+begin_src emacs-lisp
+  (use-package xref
+    :ensure nil
+    :defer t
+    :preface
+    (defun abi/xref-close-window (&rest _)
+      "Close the window showing the xref results, if any."
+      (when-let* ((window (get-buffer-window xref-buffer-name)))
+        (quit-window nil window)))
+    :config
+    (advice-add 'xref-find-references-and-replace :after #'abi/xref-close-window))
 #+end_src
 
 *** Command repetition
@@ -2527,13 +3598,20 @@ Persistent, named jumps to files and positions that survive restarts.
     :config
     (defvar-keymap abi/bookmark-map
       :doc "Bookmark commands."
-      "b" #'consult-bookmark
+      "RET" #'consult-bookmark
       "s" #'bookmark-set
       "l" #'bookmark-bmenu-list
       "d" #'bookmark-delete)
-    (keymap-set ctl-x-r-map "b" abi/bookmark-map)
-    (with-eval-after-load 'which-key
-      (which-key-add-key-based-replacements "C-x r b" "bookmarks")))
+    (keymap-set mode-specific-map "RET" (cons "bookmarks" abi/bookmark-map)))
+#+end_src
+
+*** Clickable links
+Make URLs clickable in any buffer.
+#+begin_src emacs-lisp
+  (use-package goto-addr
+    :ensure nil
+    :config
+    (global-goto-address-mode t))
 #+end_src
 
 ** Buffers & files
@@ -2550,18 +3628,12 @@ Persistent, named jumps to files and positions that survive restarts.
 #+end_src
 
 **** Buffer switching
-Quickly switch back & forth between buffers.
+Quickly flip through the *current workspace's* buffers.
 #+begin_src emacs-lisp
-  (use-package buffer-flip
-    :bind
-    ("C-c b n" . buffer-flip-forward)
-    ("C-c b p" . buffer-flip-backward))
-#+end_src
-
-Flip forward/backward through the *current workspace's* buffers.
-#+begin_src emacs-lisp
-  (bind-keys ("M-<tab>"   . next-buffer)
-             ("M-S-<tab>" . previous-buffer))
+  (bind-keys ("M-<tab>"   . previous-buffer)
+             ("M-S-<tab>" . next-buffer)
+             ("C-c b n"   . next-buffer)
+             ("C-c b p"   . previous-buffer))
 #+end_src
 
 **** Buffer popups
@@ -2569,7 +3641,20 @@ Flip forward/backward through the *current workspace's* buffers.
   (use-package popper
     :hook ((elpaca-after-init . popper-mode)
   	 (elpaca-after-init . popper-echo-mode))
-    :bind (("C-ñ" . popper-cycle))
+    :bind (("C-'"   . popper-toggle)
+           ("M-'"   . popper-cycle))
+    :preface
+    (defun abi/popper-display (buffer &optional alist)
+      "Display popup BUFFER on the right if it's docs or messages, else at the bottom.
+  ALIST is passed on to the display function."
+      (if (with-current-buffer buffer
+            (derived-mode-p '(help-mode helpful-mode Info-mode Man-mode messages-buffer-mode)))
+          (select-window
+           (display-buffer-in-side-window
+            buffer (append alist '((side . right)
+                                   (slot . 0)
+                                   (window-width . 0.4)))))
+        (popper-select-popup-at-bottom buffer alist)))
     :custom
     (popper-reference-buffers
      '("\\*Messages\\*"
@@ -2578,7 +3663,13 @@ Flip forward/backward through the *current workspace's* buffers.
        "\\*Package-Lint\\*"
        "\\*Checkdoc Status\\*"
        help-mode
+       helpful-mode
+       Info-mode
+       Man-mode
        compilation-mode
+       flycheck-error-list-mode
+       xref--xref-buffer-mode
+       xref-edit-mode
        "^\\*eshell.*\\*$" eshell-mode
        "^\\*shell.*\\*$" shell-mode
        "^\\*term.*\\*$" term-mode
@@ -2587,7 +3678,15 @@ Flip forward/backward through the *current workspace's* buffers.
        "^\\*ghostel.*\\*$" ghostel-mode
        "^\\*ielm.*\\*$" ielm-mode))
     (popper-window-height 0.3)
+    (popper-display-function #'abi/popper-display)
     (popper-mode-line nil))
+#+end_src
+
+Focus documentation popups as soon as they open.
+#+begin_src emacs-lisp
+  (setopt help-window-select t
+          Man-notify-method 'aggressive
+          info-lookup-other-window-flag nil)
 #+end_src
 
 **** Tabs
@@ -2626,10 +3725,11 @@ Flip forward/backward through the *current workspace's* buffers.
   `abi/tab-bar-accent-style') is an under/overline here, or a left stripe
   drawn by `abi/tab-bar-format-left-bar'.  All colours derive from the theme."
       (require 'color)
-      ;; NOTE(abi): skip until the theme is loaded (elpaca loads it async), else
-      ;; `default' colours are `unspecified' and the color-* calls error.
+      ;; NOTE(abi): elpaca loads the theme asynchronously, so the colors may not be valid yet.
       (when (and (stringp (face-attribute 'default :background))
-                 (stringp (face-attribute 'default :foreground)))
+                 (stringp (face-attribute 'default :foreground))
+                 (color-name-to-rgb (face-attribute 'default :background))
+                 (color-name-to-rgb (face-attribute 'default :foreground)))
         (let* ((bg          (face-attribute 'default :background))
                (fg          (face-attribute 'default :foreground))
                ;; TODO: a concise one-liner comment about this block...
@@ -2699,6 +3799,12 @@ Flip forward/backward through the *current workspace's* buffers.
   (bind-key "C-c b k" 'kill-current-buffer)
   (bind-key "C-x k" 'kill-current-buffer)
   (bind-key "C-c b K" 'kill-buffer)
+  (bind-key "C-c b l" 'mode-line-other-buffer)
+  (bind-key "C-c b i" 'ibuffer)
+  (bind-key "C-c b s" 'scratch-buffer)
+  (bind-key "C-c b m" 'view-echo-area-messages)
+  (bind-key "C-c b R" 'rename-buffer)
+  (bind-key "C-c b u" 'vc-revert)
 #+end_src
 
 *** File utilities
@@ -2754,12 +3860,66 @@ Keep a log of recently visited files so that we can quickly access them again. W
   (bind-key "C-%" 'quick-calc)
 #+end_src
 
+*** Open menu
+General entries; packages add their own.
+#+begin_src emacs-lisp
+  (bind-key "C-c o b" #'browse-url-of-file)
+  (bind-key "C-c o d" #'dired-jump)
+  (bind-key "C-c o D" #'dired)
+  (bind-key "C-c o F" #'make-frame-command)
+#+end_src
+
+Open the REPL for the current buffer's language.
+#+begin_src emacs-lisp
+  (defvar abi/repl-alist
+    '((python-base-mode . run-python)
+      (emacs-lisp-mode . ielm)
+      (sql-mode . abi/sql-repl))
+    "Alist mapping major modes to the command that opens their REPL.
+  Derived modes match too.")
+
+  (defun abi/sql-repl ()
+    "Open a database prompt for this SQL buffer.
+  Ask for the database type first, unless the buffer already has one."
+    (interactive)
+    (when (eq sql-product 'ansi)
+      (make-local-variable 'sql-product) ; Don't change other SQL buffers
+      (call-interactively #'sql-set-product))
+    (save-current-buffer (sql-product-interactive))
+    ;; Send queries to the prompt matching this buffer's database type
+    (when-let* ((buf (sql-find-sqli-buffer sql-product)))
+      (setq-local sql-buffer buf)
+      (pop-to-buffer buf)))
+
+  ;; NOTE(abi): `sql-mode' waits for a "sqlite> " prompt, which newer SQLite changed.
+  (setq sql-sqlite-options '("-cmd" ".prompt 'sqlite> ' '   ...> '"))
+
+  (defun abi/open-repl ()
+    "Open the REPL for the current major mode, per `abi/repl-alist'."
+    (interactive)
+    (if-let* ((repl (cdr (seq-find (lambda (entry) (derived-mode-p (car entry)))
+                                   abi/repl-alist))))
+        (call-interactively repl)
+      (user-error "No REPL configured for `%s'" major-mode)))
+
+  (bind-key "C-c o r" #'abi/open-repl)
+#+end_src
+
+*** Insert menu
+General entries; packages add their own.
+#+begin_src emacs-lisp
+  (bind-key "C-c i e" #'emoji-search)
+  (bind-key "C-c i r" #'insert-register)
+  (bind-key "C-c r s" #'copy-to-register)
+  (bind-key "C-c i u" #'insert-char)
+#+end_src
+
 *** TODO RSS reader
 #+begin_src emacs-lisp
   (use-package elfeed
     :hook ((elfeed-show-mode . visual-line-mode)
            (elfeed-show-mode . visual-wrap-prefix-mode))
-    :bind ("C-c n f" . elfeed)
+    :bind ("C-c o n" . elfeed)
     :custom
     (elfeed-sort-order 'descending)
     (elfeed-search-filter "@5-year-ago +unread")
@@ -2909,7 +4069,18 @@ Caveat: the advice is global to =compilation-filter=, so tools that rely on raw 
       (let ((inhibit-read-only t))
         (comint-carriage-motion compilation-filter-start (point))))
     :bind
-    ("C-c t a" . abi/compile-toggle-auto-close)
+    (("C-c t a" . abi/compile-toggle-auto-close)
+     :map compilation-mode-map
+     ("J" . compilation-next-error)
+     ("K" . compilation-previous-error)
+     ("M-n" . abi/focus-window)
+     ("M-p" . nil)
+     ;; NOTE(abi): `grep-mode' inherits from this map instead
+     :map compilation-minor-mode-map
+     ("J" . compilation-next-error)
+     ("K" . compilation-previous-error)
+     ("M-n" . abi/focus-window)
+     ("M-p" . nil))
     :custom
     (compilation-scroll-output 'first-error)
     (compilation-max-output-line-length nil)
@@ -3019,12 +4190,17 @@ So it seems like we need these to be set globally after all, so that =clangd= ca
   (bind-key "C-c B S" 'abi/cmake-show-preset)
 #+end_src
 
-#+begin_src emacs-lisp :tangle no
+#+begin_src emacs-lisp
   (use-package cmake-flow
     :ensure nil
-    :init (add-to-list 'load-path (expand-file-name "cmake-flow/" abi/emacs-dev-dir))
+    :demand t
+    :init
+    (add-to-list 'load-path (expand-file-name "cmake-flow/" abi/emacs-dev-dir))
+    :bind
+    ("C-c B" . cmake-flow)
     :config
-    (cmake-flow-mode 1))
+    (with-eval-after-load 'projectile
+      (cmake-flow-projectile-setup)))
 #+end_src
 
 ** Tree-sitter
@@ -3116,7 +4292,8 @@ NOTE(abi): to check if a language grammar has been properly installed, you may u
       	  (bash . ("https://github.com/tree-sitter/tree-sitter-bash" "v0.25.0"))
       	  ;; NOTE(abi): unsupported for now, see https://github.com/latex-lsp/tree-sitter-latex/issues/172.
       	  ;; (latex . ("https://github.com/latex-lsp/tree-sitter-latex" "v0.6.0"))
-      	  (gitattributes . ("https://github.com/tree-sitter-grammars/tree-sitter-gitattributes" "v0.1.6"))))
+      	  (gitattributes . ("https://github.com/tree-sitter-grammars/tree-sitter-gitattributes" "v0.1.6"))
+            (just . ("https://github.com/IndianBoy42/tree-sitter-just"))))
 
     ;; Remap major modes to their tree-sitter equivalents
     (dolist (mapping
@@ -3163,7 +4340,9 @@ LSP is an open protocol (JSON-RPC-based) that is widely used by code editors and
        lua-ts-mode
        typescript-ts-mode
        tsx-ts-mode
-       rust-ts-mode) . lsp-deferred))
+       rust-ts-mode
+       json-ts-mode
+       yaml-ts-mode) . lsp-deferred))
 
     :preface
     (defun abi/lsp-find-other-file-other-window ()
@@ -3207,11 +4386,16 @@ LSP is an open protocol (JSON-RPC-based) that is widely used by code editors and
      ;; Code lens
      ("C-c l l" . lsp-avy-lens)
 
+     ;; Inlay hints
+     ("C-c t I" . lsp-inlay-hints-mode)
+     ("C-c l I" . lsp-inlay-hints-mode)
+
      ;; Documentation
-     ("C-c l T" . lsp-describe-thing-at-point)
      ("C-c l s" . lsp-signature-activate)
+     ("C-c l '" . lsp-describe-thing-at-point)
 
      ;; Workspace
+     ("C-c l w i" . lsp-describe-session)
      ("C-c l w r" . lsp-workspace-restart)
      ("C-c l w s" . lsp-workspace-shutdown)
      ("C-c l w f" . lsp-workspace-folders-add)
@@ -3228,7 +4412,9 @@ LSP is an open protocol (JSON-RPC-based) that is widely used by code editors and
     (lsp-semgrep-server-command nil)
     (lsp-auto-guess-root t)
     (lsp-keep-workspace-alive nil)
-    (lsp-restart 'auto-restart)
+    (lsp-restart 'interactive)
+    (lsp-disabled-clients '(tsgo))
+    (lsp-clients-typescript-prefer-use-project-ts-server t)
     (lsp-enable-links nil)
     (lsp-enable-folding nil)
     (lsp-enable-imenu nil)
@@ -3400,8 +4586,9 @@ https://emacs-lsp.github.io/lsp-mode/tutorials/reactjs-tutorial/#linting
     :defer t
     :hook (typescript-ts-base-mode . (lambda ()
                                        (setq-local typescript-ts-indent-level 4
-                                                   typescript-ts-mode-indent-offset 4
                                                    js-indent-level 4)))
+    :custom
+    (typescript-ts-mode-indent-offset 4)
     :mode (("\\.tsx\\'" . tsx-ts-mode)
            ("\\.js\\'"  . typescript-ts-mode)
            ("\\.mjs\\'" . typescript-ts-mode)
@@ -3475,6 +4662,87 @@ https://emacs-lsp.github.io/lsp-mode/tutorials/reactjs-tutorial/#linting
                      :post-handlers '(("[d1]" "/")))))
 #+end_src
 
+** Just
+Tree-sitter major mode for justfiles.
+#+begin_src emacs-lisp
+  (use-package just-ts-mode
+    :mode (("justfile\\'" . just-ts-mode)
+           ("Justfile\\'" . just-ts-mode)
+           ("\\.just\\'" . just-ts-mode)))
+#+end_src
+
+Browse and run just recipes from within Emacs.
+#+begin_src emacs-lisp
+  (use-package justl
+    :after just-ts-mode
+    :bind (:map just-ts-mode-map
+                ("C-c C-c" . justl)
+                ("C-c C-e" . justl-exec-recipe-in-dir)
+                ("C-c C-a" . justl-exec-default-recipe)))
+#+end_src
+
+** Emacs Lisp
+Interactive Emacs Lisp REPL.
+#+begin_src emacs-lisp
+  (use-package ielm
+    :ensure nil
+    :bind ("C-c o i" . ielm)
+    :hook
+    (ielm-mode . eldoc-mode)
+    (ielm-mode . smartparens-mode)
+    (ielm-mode . abi/ielm-init-history)
+    (ielm-mode . abi/ielm-colorize-prompt)
+    :preface
+    (defun abi/ielm-init-history ()
+      (let ((path (expand-file-name "ielm/history" user-emacs-directory)))
+        (make-directory (file-name-directory path) t)
+        (setq-local comint-input-ring-file-name path))
+      (setq-local comint-input-ring-size 10000)
+      (setq-local comint-input-ignoredups t)
+      (comint-read-input-ring))
+
+    (defun abi/ielm-write-history (&rest _)
+      (with-file-modes #o600
+        (comint-write-input-ring)))
+
+    (defun abi/ielm-colorize-prompt ()
+      (face-remap-add-relative 'comint-highlight-prompt
+                               :foreground "#8fbcbb" :weight 'bold))
+    :config
+    (advice-add 'ielm-send-input :after #'abi/ielm-write-history)
+    (define-key inferior-emacs-lisp-mode-map (kbd "C-l") #'comint-clear-buffer)
+    (define-key inferior-emacs-lisp-mode-map (kbd "C-r") #'consult-history)
+    (setq ielm-header "")
+    :custom
+    (ielm-prompt "λ ")
+    (ielm-fontify-input-enable t))
+#+end_src
+
+Evaluate expressions and show the result as an inline overlay.
+#+begin_src emacs-lisp
+  (use-package eros
+    :bind (("C-c e e" . eros-eval-last-sexp)
+           ("C-c e d" . eros-eval-defun)))
+#+end_src
+
+Other evaluation commands.
+#+begin_src emacs-lisp
+  (use-package elisp-mode
+    :ensure nil
+    :bind (("C-c e E" . eval-last-sexp)
+           ("C-c e D" . eval-defun)
+           ("C-c e b" . elisp-eval-region-or-buffer)
+           ("C-c e p" . pp-eval-last-sexp)
+           ("C-c e x" . pp-eval-expression)))
+#+end_src
+
+Evaluate an expression and browse the result as an expandable tree.
+#+begin_src emacs-lisp
+  (use-package data-debug
+    :ensure nil
+    :bind ("C-c e t" . data-debug-eval-expression))
+#+end_src
+
 ** Static analysis
 =Flycheck= provides modern, on-the-fly syntax checking out of the box.
 #+begin_src emacs-lisp
@@ -3482,16 +4750,16 @@ https://emacs-lsp.github.io/lsp-mode/tutorials/reactjs-tutorial/#linting
     :defer t
     :hook (prog-mode . flycheck-mode)
     :bind
-    ("C-c e n" . flycheck-next-error)
-    ("C-c e p" . flycheck-previous-error)
-    ("C-c e f" . flycheck-first-error)
-    ("C-c e l" . flycheck-list-errors)
-    ("C-c e c" . flycheck-compile)
-    ("C-c e C" . flycheck-clear)
-    ("C-c e b" . flycheck-buffer)
-    ("C-c e t" . flycheck-mode)
-    ("C-c e h" . flycheck-quick-help)
-    ("C-c e m" . flycheck-manual)
+    ("C-c d n" . flycheck-next-error)
+    ("C-c d p" . flycheck-previous-error)
+    ("C-c d f" . flycheck-first-error)
+    ("C-c d l" . flycheck-list-errors)
+    ("C-c d c" . flycheck-compile)
+    ("C-c d C" . flycheck-clear)
+    ("C-c d b" . flycheck-buffer)
+    ("C-c d t" . flycheck-mode)
+    ("C-c d h" . flycheck-quick-help)
+    ("C-c d m" . flycheck-manual)
     :custom
     ;; NOTE(abi): by default `flycheck' checks new lines as well, but I find that too disruptive.
     (flycheck-check-syntax-automatically '(save mode-enabled idle-change))
@@ -3500,14 +4768,16 @@ https://emacs-lsp.github.io/lsp-mode/tutorials/reactjs-tutorial/#linting
     (flycheck-emacs-lisp-load-path 'inherit)
     (flycheck-indication-mode nil)
     :config
-    (bind-key* "C-c t e" #'flycheck-mode))
+    (flycheck-add-mode 'javascript-eslint 'typescript-ts-mode)
+    (flycheck-add-mode 'javascript-eslint 'tsx-ts-mode)
+    (bind-key "C-c t d" #'flycheck-mode))
 #+end_src
 
 Sleek overlays for =flycheck/flymake=.
 #+begin_src emacs-lisp
   (use-package flyover
     :hook (flycheck-mode . flyover-mode)
-    :bind ("C-c e o" . flyover-toggle)
+    :bind ("C-c d o" . flyover-toggle)
     :custom
     (flyover-virtual-line-icon " ─► ")
     (flyover-background-lightness 25)
@@ -3518,14 +4788,14 @@ Sleek overlays for =flycheck/flymake=.
     (flyover-show-at-eol t)
     (flyover-wrap-messages t)
     :config
-    (bind-key* "C-c t o" #'flyover-toggle))
+    (bind-key "C-c t o" #'flyover-toggle))
 #+end_src
 
 Jump across =flycheck= diagnostics with a =consult= completion UI.
 #+begin_src emacs-lisp
   (use-package consult-flycheck
     :after (consult flycheck)
-    :bind ("C-c e d" . consult-flycheck))
+    :bind ("C-c d d" . consult-flycheck))
 #+end_src
 
 Linter for Emacs Lisp files metadata.
@@ -3534,11 +4804,91 @@ Linter for Emacs Lisp files metadata.
     :defer t)
 #+end_src
 
-** TODO Auto-insert headers
-#+begin_src emacs-lisp :tangle no
+Documentation style checker for Emacs Lisp.
+#+begin_src emacs-lisp
+  (use-package checkdoc
+    :ensure nil
+    :defer t
+    :custom
+    (checkdoc-package-keywords-flag t))
+#+end_src
+
+** Skeletons
+File templates, inserted on demand or automatically in new files.
+
+To support another language, add a =define-skeleton= here and a matching =define-auto-insert= below.
+
+Emacs Lisp package header.
+#+begin_src emacs-lisp
+  (define-skeleton abi/insert-elisp-package-header
+    "Insert a standard Emacs Lisp package header at point."
+    "Short description: "
+    ";;; " (file-name-nondirectory buffer-file-name)
+    " --- " str
+    " -*- lexical-binding: t; -*-" \n
+    \n
+    ";; Copyright (C) " (format-time-string "%Y") " " (user-full-name) \n
+    \n
+    ";; Author: " (user-full-name) " <" user-mail-address ">" \n
+    ";; Version: 0.1.0" \n
+    ";; Package-Requires: ((emacs \"26.1\"))" \n
+    ";; Keywords: "
+    '(require 'finder)
+    (mapconcat #'identity
+               (completing-read-multiple
+                "Keywords: "
+                (mapcar (lambda (x) (symbol-name (car x)))
+                        finder-known-keywords))
+               ", ")
+    \n
+    ";; URL: https://github.com/abidanBrito/"
+    (file-name-sans-extension (file-name-nondirectory buffer-file-name)) \n
+    ";; SPDX-License-Identifier: MIT" \n
+    \n
+    ";;; Commentary:" \n
+    \n
+    ";; TODO: describe what this package does." \n
+    \n
+    ";;; Code:" \n
+    \n
+    _ \n
+    \n
+    "(provide '"
+    (file-name-sans-extension (file-name-nondirectory buffer-file-name))
+    ")" \n
+    ";;; " (file-name-nondirectory buffer-file-name) " ends here" \n)
+#+end_src
+
+C header include guard, derived from the file name.
+#+begin_src emacs-lisp
+  (define-skeleton abi/insert-c-header-guard
+    "Insert a C header include guard derived from the file name."
+    (upcase (replace-regexp-in-string
+             "[^A-Za-z0-9]" "_"
+             (file-name-nondirectory (buffer-file-name))))
+    "#ifndef " str \n
+    "#define " str \n
+    \n
+    _ \n
+    \n
+    "#endif /* " str " */" \n)
+#+end_src
+
+C++ header, using =#pragma once= instead of include guards.
+#+begin_src emacs-lisp
+  (define-skeleton abi/insert-cpp-header
+    "Insert a C++ header preamble using `#pragma once'."
+    nil
+    "#pragma once" \n
+    \n
+    _ \n)
+#+end_src
+
+** Auto-insert headers
+Insert the matching skeleton when creating a new file.
+#+begin_src emacs-lisp
   (use-package autoinsert
     :ensure nil
-    :demand nil
     :custom
     (auto-insert-query nil)
     :hook
@@ -3546,64 +4896,16 @@ Linter for Emacs Lisp files metadata.
     :config
     (define-auto-insert
       '(emacs-lisp-mode . "Emacs Lisp package header")
-      '("Short description: "
-        ";;; " (file-name-nondirectory buffer-file-name)
-        " --- " str
-        " -*- lexical-binding: t; -*-" \n
-        \n
-        ";; Copyright (C) " (format-time-string "%Y") " " (user-full-name) \n
-        \n
-        ";; Author: " (user-full-name) " <" user-mail-address ">" \n
-        ";; Version: 0.1.0" \n
-        ";; Package-Requires: ((emacs \"26.1\"))" \n
-        ";; Keywords: "
-        '(require 'finder)
-        (mapconcat #'identity
-    		 (completing-read-multiple
-    		  "Keywords: "
-    		  (mapcar (lambda (x) (symbol-name (car x)))
-    			  finder-known-keywords))
-    		 ", ")
-        \n
-        ";; URL: https://github.com/abidanBrito/" (file-name-sans-extension
-      						 (file-name-nondirectory buffer-file-name)) \n
-        ";; SPDX-License-Identifier: MIT" \n
-        \n
-        ";;; Commentary:" \n
-        \n
-        ";; " _ \n
-        \n
-        ";;; Code:" \n
-        \n
-        _ \n
-        \n
-        "(provide '"
-        (file-name-sans-extension
-         (file-name-nondirectory buffer-file-name))
-        ")" \n
-        ";;; " (file-name-nondirectory buffer-file-name)
-        " ends here" \n))
-
-    (auto-insert-mode 1))
+      #'abi/insert-elisp-package-header)
+    (define-auto-insert
+      '("\\.h\\'" . "C header guard")
+      #'abi/insert-c-header-guard)
+    (define-auto-insert
+      '("\\.hpp\\'" . "C++ header")
+      #'abi/insert-cpp-header))
 #+end_src
 
 ** Project management
-#+begin_src emacs-lisp :tangle no
-  (use-package project
-    :ensure nil
-    :bind-keymap ("C-c p" . project-prefix-map)
-    :bind (:map project-prefix-map
-  	      ("p" . project-switch-project)
-  	      ("b" . project-switch-to-buffer)
-  	      ("f" . project-find-file)
-  	      ("d" . project-find-dir)
-  	      ("D" . project-dired)
-  	      ("c" . project-compile)
-  	      ("r" . project-recompile))
-    :custom
-    (project-switch-commands 'project-dired))
-#+end_src
-
 #+begin_src emacs-lisp
   (use-package projectile
     :demand t
@@ -3627,9 +4929,31 @@ Linter for Emacs Lisp files metadata.
 
     (when (file-directory-p abi/dev-dir)
       (setq projectile-project-search-path `((,abi/dev-dir . 3))))
+    :bind (("C-c p" . projectile-command-map)
+           :map projectile-command-map
+                ("s r" . consult-ripgrep)
+                ("d" . projectile-dired)
+                ("D" . projectile-find-dir))
     :config
-    (projectile-mode 1)
-    (bind-key "C-c p" 'projectile-command-map))
+    ;; NOTE(abi): project.el asks Projectile for the root, so honor its marker here too.
+    (add-to-list 'projectile-project-root-files-bottom-up ".project")
+    (projectile-mode 1))
+#+end_src
+
+#+begin_src emacs-lisp
+  (use-package project
+    :ensure nil
+    :bind (:map project-prefix-map
+  	      ("p" . project-switch-project)
+  	      ("b" . project-switch-to-buffer)
+  	      ("f" . project-find-file)
+  	      ("d" . project-find-dir)
+  	      ("D" . project-dired)
+  	      ("c" . project-compile)
+  	      ("r" . project-recompile))
+    :custom
+    (project-switch-commands 'project-dired)
+    (project-vc-extra-root-markers '(".project" ".projectile")))
 #+end_src
 
 ** TODO Debugging
@@ -3703,6 +5027,10 @@ While I do prefer spaces over tabs, do respect whatever style a given file or pr
       ;; Rust (rustfmt)
       (setf (alist-get 'rust-mode apheleia-mode-alist) 'rustfmt)
       (setf (alist-get 'rust-ts-mode apheleia-mode-alist) 'rustfmt)
+
+      ;; JSON is formatted by the language server
+      (dolist (mode '(json-mode json-ts-mode js-json-mode))
+        (setf (alist-get mode apheleia-mode-alist nil 'remove) nil))
       :hook (prog-mode . apheleia-mode))
 #+end_src
 
@@ -3720,11 +5048,27 @@ Automatic delimiter pairing in programming & configuration buffers, as in, auto-
 
 #+begin_src emacs-lisp
   (use-package smartparens
-    :hook (prog-mode . smartparens-mode)
+    :hook ((prog-mode . smartparens-mode)
+           ;; Elisp evaluation prompts
+           (eval-expression-minibuffer-setup . smartparens-mode)
+           (eshell-mode . smartparens-mode)
+           ;; NOTE(abi): `persistent-scratch' restores `*scratch*' before these hooks are set.
+           (emacs-startup . abi/smartparens-initial-scratch)
+           ;; New `*scratch*' buffers start in `fundamental-mode'
+           (after-change-major-mode . abi/smartparens-maybe-scratch))
+    :preface
+    (defun abi/smartparens-maybe-scratch ()
+      (when (string= (buffer-name) "*scratch*")
+        (smartparens-mode 1)))
+
+    (defun abi/smartparens-initial-scratch ()
+      (when-let* ((buf (get-buffer "*scratch*")))
+        (with-current-buffer buf
+          (smartparens-mode 1))))
     :config
     (require 'smartparens-config)
-    (sp-local-pair 'emacs-lisp-mode "'" nil :actions nil)
-    (sp-local-pair 'emacs-lisp-mode "`" nil :actions nil))
+    (sp-local-pair '(emacs-lisp-mode inferior-emacs-lisp-mode minibuffer-mode eshell-mode) "'" nil :actions nil)
+    (sp-local-pair '(emacs-lisp-mode inferior-emacs-lisp-mode minibuffer-mode eshell-mode) "`" nil :actions nil))
 #+end_src
 
 Visual bracket matching.
@@ -3755,7 +5099,45 @@ Hideshow block folding in all programming buffers.
 #+begin_src emacs-lisp
   (use-package hideshow
     :ensure nil
-    :hook (prog-mode . hs-minor-mode))
+    :hook (prog-mode . hs-minor-mode)
+    :custom
+    (hs-show-indicators t)
+    (hs-indicator-type 'fringe)
+    :config
+    ;; NOTE(abi): 4px wide and flush right, to line up with the `diff-hl' bars.
+    (define-fringe-bitmap 'hs-hide
+      [#b00001111
+       #b00001111
+       #b00000110
+       #b00000110])
+    (define-fringe-bitmap 'hs-show
+      [#b00001000
+       #b00001110
+       #b00001111
+       #b00001111
+       #b00001110
+       #b00001000])
+    ;; NOTE(abi): the fringe only draws one bitmap per line, so act on the visible one.
+    ;;            Keep "diff-hl-" in the name, or the hunk popup closes right away.
+    (defun abi/diff-hl-or-fold-click (event)
+      "Toggle the fold if its arrow was clicked, or else show the line's diff hunk.
+  EVENT is the mouse click on the fringe."
+      (interactive "e")
+      (let* ((start (event-start event))
+             (window (posn-window start))
+             (pos (posn-point start)))
+        (select-window window)
+        (cond ((memq (car (fringe-bitmaps-at-pos pos window)) '(hs-hide hs-show))
+               (hs-indicator-mouse-toggle-hiding event))
+              ((and (bound-and-true-p diff-hl-mode)
+                    (save-excursion
+                      (goto-char pos)
+                      (diff-hl-hunk-overlay-at (pos-bol))))
+               (diff-hl-show-hunk--click event)))))
+    (keymap-set hs-minor-mode-map "<left-fringe> <mouse-1>" #'abi/diff-hl-or-fold-click)
+    (with-eval-after-load 'diff-hl-show-hunk
+      (keymap-set diff-hl-show-hunk-mouse-mode-map "<left-fringe> <mouse-1>"
+                  #'abi/diff-hl-or-fold-click)))
 #+end_src
 
 ** Semantic region expansion & contraction
@@ -3791,7 +5173,9 @@ Hideshow block folding in all programming buffers.
 #+begin_src emacs-lisp
   (use-package magit
     :ensure t
-    :bind ("C-c v v" . magit-status)
+    :bind (("C-c v v" . magit-status)
+           ("C-c v d" . magit-dispatch)
+           ("C-c v f" . magit-file-dispatch))
     :custom
     (magit-display-buffer-function #'magit-display-buffer-fullframe-status-v1)
     (magit-diff-refine-hunk 'all)
@@ -3824,24 +5208,112 @@ Hideshow block folding in all programming buffers.
     :config (magit-todos-mode 1))
 #+end_src
 
+*** Lazygit
+Run =lazygit= full-frame, restoring the window layout on exit.
+#+begin_src emacs-lisp
+  (defun abi/lazygit ()
+    "Open lazygit for the current project in a full-frame ghostel buffer."
+    (interactive)
+    (require 'ghostel)
+    (let ((config (current-window-configuration))
+          (default-directory (or (projectile-project-root) default-directory))
+          (ghostel-environment (cons "GIT_EDITOR=emacsclient" ghostel-environment)))
+      (switch-to-buffer
+       (generate-new-buffer (format "*lazygit: %s*" (projectile-project-name))))
+      (delete-other-windows)
+      ;; NOTE(abi): `ghostel-exec' measures the window right away, so let `ghostel-mode'
+      ;;            reset `line-spacing' and `popper' hide the mode line first.
+      (ghostel-mode)
+      (redisplay)
+      (ghostel-exec (current-buffer) "lazygit")
+      (add-hook 'pre-redisplay-functions
+                (lambda (window)
+                  (unless (zerop (window-hscroll window))
+                    (set-window-hscroll window 0)))
+                nil t)
+      (add-hook 'ghostel-exit-functions
+                (lambda (&rest _)
+                  (set-window-configuration config)
+                  ;; Treemacs can't tell when lazygit changes something
+                  (when-let* (((featurep 'treemacs))
+                              (window (treemacs-get-local-window)))
+                    (with-selected-window window
+                      (treemacs-refresh))))
+                nil t)))
+
+  (keymap-global-set "C-c v l" #'abi/lazygit)
+  (keymap-global-set "C-c o l" #'abi/lazygit)
+#+end_src
+
 *** Git diff markers
 #+begin_src emacs-lisp
   (use-package diff-hl
     :defer t
     :preface
     (defun abi/diff-hl-maybe-enable ()
-      "Enable `diff-hl' modes if the current buffer is in a Git repository.  Activates `diff-hl-flydiff-mode' for live diff updates, and `diff-hl-margin-mode' when running in a graphical frame."
+      "Enable `diff-hl' modes if the current buffer is in a Git repository.  Activates `diff-hl-flydiff-mode' for live diff updates and `diff-hl-show-hunk-mouse-mode' so clicking a marker shows its hunk.  Graphical frames use the fringe; terminal frames fall back to the margin via `diff-hl-fallback-to-margin'."
       (when-let* ((file buffer-file-name)
     		(backend (vc-backend file)))
         (when (eq backend 'Git)
     	(diff-hl-mode 1)
     	(diff-hl-flydiff-mode 1)
-    	(when (display-graphic-p)
-            (diff-hl-margin-mode 1)))))
+    	(diff-hl-show-hunk-mouse-mode 1))))
     :hook ((prog-mode . abi/diff-hl-maybe-enable)
     	 (dired-mode . diff-hl-dired-mode-unless-remote))
+    :config
+    (define-fringe-bitmap 'abi/diff-hl-bar
+      (make-vector 1 #b00001111)
+      nil nil '(center repeated))
+    (setq diff-hl-fringe-bmp-function (lambda (_type _pos) 'abi/diff-hl-bar))
+    (defface abi/diff-hl-fringe-insert '((t)) "Fringe bar for added lines.")
+    (defface abi/diff-hl-fringe-delete '((t)) "Fringe bar for deleted lines.")
+    (defface abi/diff-hl-fringe-change '((t)) "Fringe bar for changed lines.")
+    ;; NOTE(abi): the background must stay unset, or it fills the whole fringe.
+    (defun abi/style-diff-hl ()
+      "Color the fringe bars with the theme's `diff-hl' backgrounds."
+      (dolist (type '(insert delete change))
+        (set-face-attribute (intern (format "abi/diff-hl-fringe-%s" type)) nil
+                            :inherit 'unspecified
+                            :background 'unspecified
+                            :foreground (face-background
+                                         (intern (format "diff-hl-%s" type)) nil t))))
+    (abi/style-diff-hl)
+    (add-hook 'after-load-theme-hook #'abi/style-diff-hl)
+    (setq diff-hl-fringe-face-function
+          (lambda (type _pos) (intern (format "abi/diff-hl-fringe-%s" type))))
+    (clrhash diff-hl-spec-cache)
+    ;; NOTE(abi): commits don't touch the file, so refresh when coming back to it.
+    (defun abi/diff-hl-refresh (&rest _)
+      "Refresh `diff-hl' in the selected window's buffer."
+      (interactive)
+      (with-current-buffer (window-buffer)
+        (when diff-hl-mode
+          (vc-refresh-state)
+          (diff-hl-update))))
+    (add-hook 'window-state-change-hook #'abi/diff-hl-refresh)
+    (add-function :after after-focus-change-function #'abi/diff-hl-refresh)
+    ;; NOTE(abi): meow can get stuck in motion state after dismissing a hunk popup.
+    (defun abi/diff-hl-restore-meow (&rest _)
+      "Return the source buffer to meow's normal state after a hunk popup."
+      (when (buffer-live-p diff-hl-show-hunk--original-buffer)
+        (with-current-buffer diff-hl-show-hunk--original-buffer
+          (when (bound-and-true-p meow-motion-mode)
+            (meow--switch-state 'normal)))))
+    (advice-add 'diff-hl-show-hunk--posframe-hide :after #'abi/diff-hl-restore-meow)
+    (defvar-keymap abi/diff-hl-repeat-map
+      :repeat t
+      "n" #'diff-hl-next-hunk
+      "p" #'diff-hl-previous-hunk)
+    :bind (("C-c v h" . diff-hl-show-hunk)
+  	 ("C-c v n" . diff-hl-next-hunk)
+  	 ("C-c v p" . diff-hl-previous-hunk))
     :custom
+    (diff-hl-show-hunk-function #'diff-hl-show-hunk-posframe)
+    (diff-hl-show-hunk-posframe-internal-border-width 3)
+    (diff-hl-show-hunk-posframe-internal-border-color "#CFA980")
     (diff-hl-disable-on-remote t)
+    (diff-hl-update-async t)
+    (diff-hl-show-staged-changes nil)
     (diff-hl-side 'left)
     (diff-hl-margin-symbols-alist '((insert . "┃")
                                     (delete . "┃")
@@ -3860,9 +5332,9 @@ Walk through git revisions of a file.
 *** Git link
 #+begin_src emacs-lisp
   (use-package git-link
-    :bind (("C-c v l l" . git-link)
-  	 ("C-c v l c" . git-link-commit)
-  	 ("C-c v l h" . git-link-homepage)))
+    :bind (("C-c v L l" . git-link)
+  	 ("C-c v L c" . git-link-commit)
+  	 ("C-c v L h" . git-link-homepage)))
 #+end_src
 
 *** Blamer
@@ -3886,7 +5358,7 @@ Walk through git revisions of a file.
                      :weight semi-light
                      :italic t)))
     :config
-    (bind-key* "C-c t b" #'blamer-mode))
+    (bind-key "C-c t b" #'blamer-mode))
 #+end_src
 
 ** TODO Remote host connections
@@ -3973,20 +5445,55 @@ You may use =C-c C-p= to add/remove a project to/from treemacs.
   (use-package treemacs
     :defer 3
     :bind
-    (("C-c t t" . treemacs-select-window)
+    (("C-c o f" . treemacs)
+     ("C-c t t" . treemacs-select-window)
      ("C-c t f" . treemacs-find-file)
      (:map treemacs-mode-map
            ("." . treemacs-toggle-show-dotfiles)))
     :config
     (setq treemacs-is-never-other-window t
-          treemacs-fringe-indicator-mode nil
           treemacs-text-scale -1
-          treemacs-width 25
-          treemacs-git-commit-diff-mode t)
+          treemacs-width 30
+          treemacs-indentation 1
+          treemacs-sorting 'alphabetic-case-insensitive-asc)
+
+    ;; Show commits ahead/behind
+    (treemacs-git-commit-diff-mode 1)
+
+    ;; NOTE(abi): tabs share one treemacs, and `treemacs-project-follow-mode' does
+    ;;            nothing while it's focused, so it can show another tab's project.
+    (defun abi/treemacs-follow-project (&rest _)
+      "Show the project of the last used file window in treemacs."
+      ;; `get-mru-window' skips dedicated windows, such as treemacs itself
+      (when-let* ((window (get-mru-window)))
+        (with-selected-window window
+          (treemacs--do-follow-project))))
+
+    (add-hook 'treemacs-select-functions #'abi/treemacs-follow-project)
+    (add-hook 'tab-bar-tab-post-select-functions #'abi/treemacs-follow-project)
+
+    ;; Fit the indicator bar to the fringe
+    (define-fringe-bitmap 'treemacs--fringe-indicator-bitmap-default
+      (make-vector 200 #b111) nil 3)
+
+    ;; `treemacs' hides the cursor, but meow brings it back
+    (with-eval-after-load 'meow
+      (add-to-list 'meow-update-cursor-functions-alist
+                   '((lambda () (derived-mode-p 'treemacs-mode)) . ignore)))
     :hook
     (treemacs-mode . treemacs-project-follow-mode)
     (treemacs-mode . (lambda (&rest _)
-                       (setq mode-line-format nil))))
+                       (setq mode-line-format nil
+                             left-fringe-width 3)
+                       ;; Apply the fringe width to the window right away
+                       (when (eq (window-buffer) (current-buffer))
+                         (set-window-buffer nil (current-buffer))))))
+#+end_src
+
+Update the Git status after =magit= operations.
+#+begin_src emacs-lisp
+  (use-package treemacs-magit
+    :after (treemacs magit))
 #+end_src
 
 ** Minimap
@@ -4013,7 +5520,8 @@ You may use =C-c C-p= to add/remove a project to/from treemacs.
 ** Line wrapping
 #+begin_src emacs-lisp
   (setq-default word-wrap nil
-  	      truncate-lines t)
+                truncate-lines t
+                fill-column 80)
 #+end_src
 
 ** TODO Scope indication
@@ -4039,7 +5547,7 @@ Show where we are at in the headerline.
     :custom
     (jinx-languages "en_US es_ES")
     :config
-    (bind-key* "C-c t j" #'jinx-mode))
+    (bind-key "C-c t j" #'jinx-mode))
 #+end_src
 
 * Custom Layer
@@ -4063,7 +5571,8 @@ Managing window layout.
     :bind (("C-c w v" . abi/window-vertical-split)
     	 ("C-c w s" . abi/window-horizontal-split)
     	 ("C-c w d" . delete-window)
-    	 ("C-c w D" . delete-other-windows)))
+    	 ("C-c w D" . delete-other-windows)
+    	 ("C-c w o" . other-window)))
 #+end_src
 
 Move between windows with ease.
@@ -4074,6 +5583,51 @@ Move between windows with ease.
            ("C-c w l" . windmove-right)
            ("C-c w j" . windmove-down)
            ("C-c w k" . windmove-up)))
+#+end_src
+
+Resize windows by moving their dividers.
+#+begin_src emacs-lisp
+  (defun abi/window--move-divider (delta horizontal)
+    "Move the selected window's divider by DELTA lines, or columns if HORIZONTAL.
+Use the right (or bottom) divider, or the opposite one at the frame's edge."
+    (let ((window (cond ((window-in-direction (if horizontal 'right 'below) nil t nil nil 'nomini)
+                         (selected-window))
+                        ((window-in-direction (if horizontal 'left 'above) nil t nil nil 'nomini))
+                        (t (user-error "No divider to move")))))
+      (adjust-window-trailing-edge window delta horizontal)))
+
+  (defun abi/window-divider-left (n)
+    "Move the window divider N columns left."
+    (interactive "p")
+    (abi/window--move-divider (- n) t))
+
+  (defun abi/window-divider-right (n)
+    "Move the window divider N columns right."
+    (interactive "p")
+    (abi/window--move-divider n t))
+
+  (defun abi/window-divider-down (n)
+    "Move the window divider N lines down."
+    (interactive "p")
+    (abi/window--move-divider n nil))
+
+  (defun abi/window-divider-up (n)
+    "Move the window divider N lines up."
+    (interactive "p")
+    (abi/window--move-divider (- n) nil))
+
+  (defvar-keymap abi/window-divider-repeat-map
+    :doc "Keys to keep moving window dividers."
+    :repeat t
+    "H" #'abi/window-divider-left
+    "J" #'abi/window-divider-down
+    "K" #'abi/window-divider-up
+    "L" #'abi/window-divider-right)
+
+  (bind-keys ("C-c w H" . abi/window-divider-left)
+             ("C-c w J" . abi/window-divider-down)
+             ("C-c w K" . abi/window-divider-up)
+             ("C-c w L" . abi/window-divider-right))
 #+end_src
 
 Quickly jump to a specific window.
@@ -4138,11 +5692,8 @@ Toggle full frame view of the active window.
       (delete-other-windows)))
 
   (bind-key "C-c w f" 'abi/focus-window)
-#+end_src
-
-IMPORTANT(abi): you may want to disable this if you have a tiling window manager in place.
-#+begin_src emacs-lisp :tangle no
-  (bind-key "M-RET" 'toggle-frame-fullscreen)
+  (bind-key "M-n" 'abi/focus-window)
+  (bind-key "C-c w =" 'balance-windows)
 #+end_src
 
 Pop a floating frame to compose text, then send it to whichever window
@@ -4216,17 +5767,84 @@ A better =comment-dwim= - Toggles whole lines, works on the region or the curren
 
 Smart beginning of line.
 #+begin_src emacs-lisp
-  (defun abi/smart-move-beginning-of-line (ARG)
+  (defun abi/smart-move-beginning-of-line (arg)
     "Jump back and forth between indentation level and beginning of line (ARG)."
     (interactive "^p")
-    (setq ARG (or ARG 1))
-    (when (/= ARG 1)
+    (setq arg (or arg 1))
+    (when (/= arg 1)
       (let ((line-move-visual nil))
-        (forward-line (1- ARG))))
-    (let ((orig-point (point)))
-      (back-to-indentation)
-      (when (= orig-point (point))
-        (move-beginning-of-line 1))))
+        (forward-line (1- arg))))
+    (if (and (derived-mode-p 'org-mode) (not (org-in-src-block-p)))
+        (org-beginning-of-line)
+      (let ((orig-point (point)))
+        (back-to-indentation)
+        (when (= orig-point (point))
+          (move-beginning-of-line 1)))))
+#+end_src
+
+Smart end of line: cycle through end of code, comment start, comment end and end of line.
+#+begin_src emacs-lisp
+  (defun abi/smart-move-end-of-line ()
+    "Cycle: end of code → comment start → comment end → true EOL."
+    (interactive "^")
+    (let* ((eol (save-excursion (end-of-line) (point)))
+           (comment-beg
+            (save-excursion
+              (goto-char eol)
+              (let ((ppss (syntax-ppss)))
+                (when (and (nth 4 ppss)
+                           (<= (line-beginning-position) (nth 8 ppss)))
+                  (nth 8 ppss)))))
+           (positions
+            (if (null comment-beg)
+                (list eol)
+              (seq-uniq
+               (list (save-excursion
+                       (goto-char comment-beg)
+                       (skip-chars-backward " \t")
+                       (point))
+                     comment-beg
+                     (save-excursion
+                       (goto-char eol)
+                       (skip-chars-backward " \t")
+                       (point))
+                     eol))))
+           (tail (seq-drop-while (lambda (p) (/= p (point))) positions))
+           (next (if (cdr tail) (cadr tail) (car positions))))
+      (goto-char next)))
+#+end_src
+
+Kill up to a character within the current line.
+#+begin_src emacs-lisp
+  (defun abi/zap-to-char (char)
+    "Kill from point to the next occurrence of CHAR on the current line.
+Stops before CHAR; does nothing if not found."
+    (interactive (list (read-char nil t)))
+    (let* ((start (point))
+           (case-fold-search nil)
+           (target (save-excursion
+                     (and (< (point) (line-end-position))
+                          (progn (forward-char 1)
+                                 (search-forward (char-to-string char)
+                                                 (line-end-position) t))
+                          (1- (point))))))
+      (when target
+        (kill-region start target))))
+
+  (defun abi/zap-to-char-back (char)
+    "Kill from point back to the previous occurrence of CHAR on the current line.
+Stops after CHAR; does nothing if not found."
+    (interactive (list (read-char nil t)))
+    (let* ((end (point))
+           (case-fold-search nil)
+           (target (save-excursion
+                     (and (> (point) (line-beginning-position))
+                          (progn (backward-char 1)
+                                 (search-backward (char-to-string char)
+                                                  (line-beginning-position) t))
+                          (1+ (point))))))
+      (when target
+        (kill-region target end))))
 #+end_src
 
 Smart copy line/region.
@@ -4239,33 +5857,60 @@ Smart copy line/region.
       (kill-ring-save (line-beginning-position) (line-beginning-position 2))))
 #+end_src
 
+Smart backward word deletion.
+#+begin_src emacs-lisp
+  (defun abi/smart-backward-kill-word (arg)
+    "Delete whitespace before point, or kill ARG words backward.
+If two or more spaces or tabs precede point on the current line, delete
+just that whitespace without touching the kill ring.  Otherwise, call
+`backward-kill-word' with ARG."
+    (interactive "p")
+    (let ((start (save-excursion (skip-chars-backward " \t") (point))))
+      (if (>= (- (point) start) 2)
+          (delete-region start (point))
+        (backward-kill-word arg))))
+#+end_src
+
+Smart forward word deletion.
+#+begin_src emacs-lisp
+  (defun abi/smart-kill-word (arg)
+    "Delete whitespace after point, or kill ARG words forward.
+If two or more spaces or tabs follow point on the current line, delete
+just that whitespace without touching the kill ring.  Otherwise, call
+`kill-word' with ARG."
+    (interactive "p")
+    (let ((end (save-excursion (skip-chars-forward " \t") (point))))
+      (if (>= (- end (point)) 2)
+          (delete-region (point) end)
+        (kill-word arg))))
+#+end_src
+
 Keybindings.
 #+begin_src emacs-lisp
   (bind-key "C-v" 'yank)
   (bind-key "C-;" 'comment-indent)
   (bind-key "M-ç" 'abi/comment-dwim)
   (bind-key "C-q" 'abi/smart-copy)
+  (bind-key "C-<backspace>" 'abi/smart-backward-kill-word)
+  (bind-key "C-<delete>" 'abi/smart-kill-word)
   (bind-key "C-d" 'duplicate-dwim)
   (bind-key "C-a" 'abi/smart-move-beginning-of-line)
+  (bind-key "C-e" 'abi/smart-move-end-of-line)
+  (bind-key "M-z" 'abi/zap-to-char)
+  (bind-key "M-Z" 'abi/zap-to-char-back)
+  (bind-key "C-x C-u" 'upcase-dwim)
+  (bind-key "C-x C-l" 'downcase-dwim)
 #+end_src
 
 * Future Improvements
 ** To set up
 + registers
-+ consult-dir
 + vertico-directory
++ forge
++ orgit
 + copy-as-format
 + howm
-*** Editable grep/consult buffers. It looks nifty for refactoring workflows.
-#+begin_src emacs-lisp :tangle no
-  (use-package wgrep
-    :config
-    (setq wgrep-auto-save-buffer t)
-    (setq wgrep-change-readonly-file t))
-#+end_src
-
-Check out deadgrep and wgrep-deadgrep too.
-
++ dape (to potentially replace gud)
 *** In-buffer / code completions (dabbrev-expand / hippie-expand, corfu & corfu-doc, cape)
 #+begin_src emacs-lisp :tangle no
   (use-package cape
