@@ -11,3 +11,7 @@ os:
   editAtLine: 'emacsclient -n +{{line}} {{filename}}'
   editAtLineAndWait: 'emacsclient +{{line}} {{filename}}'
   editInTerminal: false
+keybinding:
+  universal:
+    scrollUpMain-alt2: <alt+u>
+    scrollDownMain-alt2: <alt+d>
