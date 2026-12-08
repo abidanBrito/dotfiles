@@ -232,6 +232,9 @@ hl.bind(mainMod .. " + SHIFT + F", hl.dsp.window.fullscreen({ mode = "fullscreen
 -- Hyprlock
 hl.bind("SUPER + L", hl.dsp.exec_cmd("hyprlock"))
 
+-- Toggle idle auto-lock (hypridle)
+hl.bind("SUPER + I", hl.dsp.exec_cmd("~/.scripts/utils/idle_toggle.sh"))
+
 -- Hyprshot
 hl.bind("SUPER + S", hl.dsp.exec_cmd("~/.scripts/menus/screenshot_menu.sh"))
 
