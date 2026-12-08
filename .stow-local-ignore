@@ -1,5 +1,10 @@
 # GNU Stow ignore list
 
+# VCS files
+^/\.git$
+\.gitignore$
+\.gitmodules$
+
 ^/LICENSE$
 ^/README\.md$
 ^/\.luarc\.json$
