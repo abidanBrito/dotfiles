@@ -6,3 +6,8 @@ git:
   diffRenderers:
     - colorArg: always
       command: diff-so-fancy
+os:
+  edit: 'emacsclient -n {{filename}}'
+  editAtLine: 'emacsclient -n +{{line}} {{filename}}'
+  editAtLineAndWait: 'emacsclient +{{line}} {{filename}}'
+  editInTerminal: false
