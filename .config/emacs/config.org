@@ -1745,14 +1745,15 @@ Helpful, colorful annotations for completion candidates.
     (define-key abi/meow-go-map "o" 'consult-outline)
     (define-key abi/meow-go-map "s" 'consult-imenu)
     (define-key abi/meow-go-map "S" 'consult-imenu-multi)
+    (define-key abi/meow-go-map "R" 'consult-register)
 
     (define-prefix-command 'abi/meow-search-map)
     (define-key abi/meow-search-map "s" 'consult-line)
     (define-key abi/meow-search-map "." 'vertico-repeat)
-    (define-key abi/meow-search-map "l" 'consult-line-multi)
+    (define-key abi/meow-search-map "S" 'consult-line-multi)
     (define-key abi/meow-search-map "r" 'consult-ripgrep)
-    (define-key abi/meow-search-map "R" 'consult-register)
     (define-key abi/meow-search-map "f" 'consult-fd)
+    (define-key abi/meow-search-map "F" 'consult-locate)
     (define-key abi/meow-search-map "g" 'consult-grep)
     (define-key abi/meow-search-map "i" 'isearch-forward)
     (define-key abi/meow-search-map "I" 'isearch-backward)
@@ -1760,7 +1761,6 @@ Helpful, colorful annotations for completion candidates.
     (define-key abi/meow-search-map "Q" 'query-replace-regexp)
     (define-key abi/meow-search-map "x" 'xref-find-references-and-replace)
     (define-key abi/meow-search-map "o" 'occur)
-    (define-key abi/meow-search-map "L" 'consult-locate)
 
     ;; NOTE(abi): meow deletes by pressing `C-d', which is rebound to `duplicate-dwim'.
     (setq meow--kbd-delete-char "<deletechar>")
