@@ -3678,6 +3678,24 @@ Persistent, named jumps to files and positions that survive restarts.
     (keymap-set mode-specific-map "RET" (cons "bookmarks" abi/bookmark-map)))
 #+end_src
 
+*** Registers
+Single-character stashes for text, buffer positions, window layouts, etc. Powered with =consult= for live preview and selection.
+#+begin_src emacs-lisp
+  (use-package register
+    :ensure nil
+    :custom
+    (register-preview-delay 0.5)
+    :init
+    (setq register-preview-function #'consult-register-format)
+    (advice-add #'register-preview :override #'consult-register-window)
+    (defvar-keymap abi/register-map
+      :doc "Register commands."
+      "RET" #'consult-register
+      "s" #'consult-register-store
+      "l" #'consult-register-load)
+    (keymap-set mode-specific-map "R" (cons "registers" abi/register-map)))
+#+end_src
+
 *** Clickable links
 Make URLs clickable in any buffer.
 #+begin_src emacs-lisp
@@ -3991,7 +4009,6 @@ General entries; packages add their own.
 #+begin_src emacs-lisp
   (bind-key "C-c i e" #'emoji-search)
   (bind-key "C-c i r" #'insert-register)
-  (bind-key "C-c r s" #'copy-to-register)
   (bind-key "C-c i u" #'insert-char)
 #+end_src
 
