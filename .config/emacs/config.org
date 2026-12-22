@@ -1853,8 +1853,10 @@ Helpful, colorful annotations for completion candidates.
     (defun meow-setup ()
       (setq meow-cheatsheet-layout meow-cheatsheet-layout-qwerty)
       (meow-motion-define-key
+       '("h" . meow-left)
        '("j" . meow-next)
        '("k" . meow-prev)
+       '("l" . meow-right)
        '("g" . abi/meow-go-map)
        '("Q" . abi/meow-quit-kill)
        '("<escape>" . keyboard-quit))
@@ -3101,11 +3103,12 @@ Visualize and navigate the undo history as a tree.
   (use-package vundo
     :bind (("C-c U" . vundo)
            :map vundo-mode-map
-           ("h" . vundo-backward)
-           ("l" . vundo-forward)
            ("H" . vundo-goto-last-saved)
            ("L" . vundo-goto-next-saved)
+
            ;; Override meow's motions
+           ([remap meow-left] . vundo-backward)
+           ([remap meow-right] . vundo-forward)
            ([remap meow-next] . vundo-next)
            ([remap meow-prev] . vundo-previous))
     :custom
@@ -3603,6 +3606,9 @@ Persistent, named jumps to files and positions that survive restarts.
   (use-package bookmark
     :ensure nil
     :demand t
+    :bind
+    (:map bookmark-bmenu-mode-map
+          ([remap meow-right] . bookmark-bmenu-this-window))
     :custom
     (bookmark-save-flag 1)
     :config
@@ -3815,6 +3821,14 @@ Focus documentation popups as soon as they open.
   (bind-key "C-c b m" 'view-echo-area-messages)
   (bind-key "C-c b R" 'rename-buffer)
   (bind-key "C-c b u" 'vc-revert)
+
+  (keymap-set Buffer-menu-mode-map "<remap> <meow-right>" #'Buffer-menu-this-window)
+
+  (use-package ibuffer
+    :ensure nil
+    :bind
+    (:map ibuffer-mode-map
+          ([remap meow-right] . ibuffer-visit-buffer)))
 #+end_src
 
 *** File utilities
@@ -5463,7 +5477,9 @@ You may use =C-c C-p= to add/remove a project to/from treemacs.
      ("C-c t t" . treemacs-select-window)
      ("C-c t f" . treemacs-find-file)
      (:map treemacs-mode-map
-           ("." . treemacs-toggle-show-dotfiles)))
+           ("." . treemacs-toggle-show-dotfiles)
+           ([remap meow-left] . treemacs-COLLAPSE-action)
+           ([remap meow-right] . treemacs-RET-action)))
     :config
     (setq treemacs-is-never-other-window t
           treemacs-text-scale -1
