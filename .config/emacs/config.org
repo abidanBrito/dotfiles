@@ -1183,6 +1183,8 @@ Easily distingish buffers not associated to a file with =solaire-mode=.
     :custom
     (sleek-modeline-size 'small)
     (sleek-modeline-show-modal-state t)
+    (sleek-modeline-modal-padding 2)
+    (sleek-modeline-modal-corner-radius 4)
     (sleek-modeline-hide-modal-inactive nil)
     (sleek-modeline-lsp-show-name t)
     (sleek-modeline-lsp-collapse-names t)
