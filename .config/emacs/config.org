@@ -3154,7 +3154,8 @@ Enhanced help menu; =C-h= keeps the built-in commands.
       map)
     "Help commands: `helpful' and friends on top of the built-in `help-map'.")
   (keymap-set abi/help-map "b" #'embark-bindings)
-  (keymap-set abi/help-map "M" #'which-key-show-major-mode)
+  (keymap-set abi/help-map "M" #'describe-mode)  ;; `m' goes to man pages
+  (keymap-set abi/help-map "B" #'which-key-show-major-mode)
   (keymap-set abi/help-map "T" #'which-key-show-top-level)
   (keymap-set mode-specific-map "h" abi/help-map)
 
@@ -3195,6 +3196,30 @@ Enhanced help menu; =C-h= keeps the built-in commands.
           ("L" . Info-history-forward)))
 #+end_src
 
+*** Manual pages
+Built-in =man= formats pages through the system's =man= / =groff=, so its output matches the terminal. =consult-man= searches page names and descriptions (=man -k=) with live narrowing.
+#+begin_src emacs-lisp
+  (use-package man
+    :ensure nil
+    :preface
+    (defun abi/man-linkify ()
+      "Make groff's hyperlinks clickable."
+      (require 'ansi-osc)
+      (ansi-osc-apply-on-region (point-min) (point-max)))
+    :init
+    (keymap-set abi/help-map "m" #'consult-man)
+    :hook
+    (Man-cooked . abi/man-linkify)
+    (Man-mode . (lambda ()
+                  (setq-local revert-buffer-function
+                              (lambda (&rest _) (Man-update-manpage)))))
+    :custom
+    (Man-support-remote-systems t)
+    :custom-face
+    (Man-overstrike ((t (:inherit (bold font-lock-keyword-face)))))
+    (Man-underline ((t (:inherit (underline font-lock-string-face))))))
+#+end_src
+
 *** Keymap cheat sheets
 #+begin_src emacs-lisp
   (use-package which-key
@@ -3214,7 +3239,8 @@ Enhanced help menu; =C-h= keeps the built-in commands.
     (add-hook 'which-key-init-buffer-hook (lambda () (setq line-spacing nil)))
 
     (which-key-add-keymap-based-replacements abi/help-map
-      "M" "major-mode keys"
+      "m" "man pages"
+      "B" "major-mode keys"
       "T" "top-level keys")
 
     (with-eval-after-load 'meow
