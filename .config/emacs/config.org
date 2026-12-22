@@ -2504,14 +2504,16 @@ Sync the timetable shortly after startup, then once a day.
   	      ("A" . dired-create-directory)
   	      ("r" . dired-do-rename)
   	      ("R" . revert-buffer)
-  	      ("g" . dired-goto-file)
+  	      ("J" . dired-goto-file)
   	      ("C" . dired-do-copy)
   	      ("z" . dired-do-compress-to)
-  	      ("|" . dired-do-find-regexp)
-  	      ("K" . dired-up-directory)
+  	      ("% f" . dired-do-find-regexp)
+  	      ("% q" . dired-do-find-regexp-and-replace)
   	      ;; Let `dired-movement-style' apply to meow's motions
   	      ([remap meow-next] . dired-next-line)
   	      ([remap meow-prev] . dired-previous-line)
+  	      ([remap meow-left] . dired-up-directory)
+  	      ([remap meow-right] . dired-find-file)
   	      ("<mouse-2>" . dired-mouse-find-file)))
 #+end_src
 
