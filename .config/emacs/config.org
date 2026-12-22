@@ -3178,6 +3178,23 @@ Enhanced help menu; =C-h= keeps the built-in commands.
         (helpful--syntax-highlight (helpful--pretty-print value)))))
 #+end_src
 
+*** History navigation
+#+begin_src emacs-lisp
+  (use-package help-mode
+    :ensure nil
+    :bind
+    (:map help-mode-map
+          ("H" . help-go-back)
+          ("L" . help-go-forward)))
+
+  (use-package info
+    :ensure nil
+    :bind
+    (:map Info-mode-map
+          ("H" . Info-history-back)
+          ("L" . Info-history-forward)))
+#+end_src
+
 *** Keymap cheat sheets
 #+begin_src emacs-lisp
   (use-package which-key
