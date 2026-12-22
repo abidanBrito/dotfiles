@@ -1700,6 +1700,13 @@ Helpful, colorful annotations for completion candidates.
 
     (add-hook 'git-commit-setup-hook (lambda () (meow--switch-state 'insert)))
 
+    (defun abi/meow-quit-kill ()
+      "Like `meow-quit', but kill the buffer too."
+      (interactive)
+      (if (> (length (window-list)) 1)
+          (quit-window t)
+        (kill-current-buffer)))
+
     (define-prefix-command 'abi/meow-z-map)
     (define-key abi/meow-z-map "z" 'recenter)
     (defun abi/recenter-top ()
@@ -1849,6 +1856,7 @@ Helpful, colorful annotations for completion candidates.
        '("j" . meow-next)
        '("k" . meow-prev)
        '("g" . abi/meow-go-map)
+       '("Q" . abi/meow-quit-kill)
        '("<escape>" . keyboard-quit))
 
       (meow-normal-define-key
@@ -1907,7 +1915,7 @@ Helpful, colorful annotations for completion candidates.
        '("p" . abi/meow-paste-after)
        '("P" . abi/meow-paste-before)
        '("q" . meow-quit)
-       '("Q" . meow-goto-line)
+       '("Q" . abi/meow-quit-kill)
        '("r" . meow-replace)
        '("R" . meow-swap-grab)
        '("s" . meow-line)
