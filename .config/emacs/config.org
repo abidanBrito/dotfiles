@@ -3169,6 +3169,10 @@ Enhanced help menu; =C-h= keeps the built-in commands.
           ("o" . helpful-symbol)
           ("F" . helpful-function)  ;; Only functions
           ("'" . helpful-at-point))
+    :hook
+    (helpful-mode . (lambda ()
+                      (setq-local revert-buffer-function
+                                  (lambda (&rest _) (helpful-update)))))
     :config
     ;; Highlight values like the built-in help does
     (define-advice helpful--format-value (:around (fn sym value) highlight)
@@ -5577,6 +5581,9 @@ You may use =C-c C-p= to add/remove a project to/from treemacs.
                    '((lambda () (derived-mode-p 'treemacs-mode)) . ignore)))
     :hook
     (treemacs-mode . treemacs-project-follow-mode)
+    (treemacs-mode . (lambda ()
+                       (setq-local revert-buffer-function
+                                   (lambda (&rest _) (treemacs-refresh)))))
     (treemacs-mode . (lambda (&rest _)
                        (setq mode-line-format nil
                              left-fringe-width 3)
