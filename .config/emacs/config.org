@@ -5167,10 +5167,39 @@ Automatic delimiter pairing in programming & configuration buffers, as in, auto-
       (when-let* ((buf (get-buffer "*scratch*")))
         (with-current-buffer buf
           (smartparens-mode 1))))
+
+    (defun abi/sp-wrap-string ()
+      "Wrap following sexp in double quotes."
+      (interactive "*")
+      (sp-wrap-with-pair "\""))
     :config
     (require 'smartparens-config)
     (sp-local-pair '(emacs-lisp-mode inferior-emacs-lisp-mode minibuffer-mode eshell-mode) "'" nil :actions nil)
-    (sp-local-pair '(emacs-lisp-mode inferior-emacs-lisp-mode minibuffer-mode eshell-mode) "`" nil :actions nil))
+    (sp-local-pair '(emacs-lisp-mode inferior-emacs-lisp-mode minibuffer-mode eshell-mode) "`" nil :actions nil)
+
+    (defvar-keymap abi/sexp-map
+      :doc "Structural editing commands."
+      "s" #'sp-forward-slurp-sexp
+      "S" #'sp-backward-slurp-sexp
+      "b" #'sp-forward-barf-sexp
+      "B" #'sp-backward-barf-sexp
+      "r" #'sp-raise-sexp
+      "x" #'sp-splice-sexp
+      "t" #'sp-transpose-sexp
+      "j" #'sp-join-sexp
+      "|" #'sp-split-sexp
+      "c" #'sp-rewrap-sexp
+      "(" #'sp-wrap-round
+      "[" #'sp-wrap-square
+      "{" #'sp-wrap-curly
+      "\"" #'abi/sp-wrap-string)
+    (defvar-keymap abi/sexp-repeat-map
+      :repeat t
+      "s" #'sp-forward-slurp-sexp
+      "S" #'sp-backward-slurp-sexp
+      "b" #'sp-forward-barf-sexp
+      "B" #'sp-backward-barf-sexp)
+    (keymap-set mode-specific-map "x" (cons "sexp" abi/sexp-map)))
 #+end_src
 
 Visual bracket matching.
