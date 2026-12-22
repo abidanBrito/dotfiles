@@ -3696,8 +3696,8 @@ Single-character stashes for text, buffer positions, window layouts, etc. Powere
     (keymap-set mode-specific-map "R" (cons "registers" abi/register-map)))
 #+end_src
 
-*** Clickable links
-Make URLs clickable in any buffer.
+*** URLs & emails
+Make plain-text URLs and email addresses clickable in any buffer.
 #+begin_src emacs-lisp
   (use-package goto-addr
     :ensure nil
