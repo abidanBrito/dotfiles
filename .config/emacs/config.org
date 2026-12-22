@@ -4028,7 +4028,11 @@ Caveat: the advice is global to =compilation-filter=, so tools that rely on raw 
     :after compile
     :config
     (define-advice compilation-filter (:around (f proc string) xterm-color)
-      (funcall f proc (xterm-color-filter string))))
+      (funcall f proc
+               (if (buffer-live-p (process-buffer proc))
+                   (with-current-buffer (process-buffer proc)
+                     (xterm-color-filter string))
+                 string))))
 #+end_src
 
 #+begin_src emacs-lisp
